@@ -14,7 +14,7 @@ import { supabase } from "@/lib/supabase";
 import { normalizeUsername } from "@/lib/username";
 import Onboarding from "./Onboarding";
 import NewGroup from "./NewGroup";
-import AppTabs from "@/components/AppTabs";
+import AppTabs, { round } from "@/components/AppTabs";
 
 export default function AppHome() {
   const { profile, ready, signUp, logIn, signOut, deleteAccount } = useProfile();
@@ -348,18 +348,18 @@ function SignedInHome({
           }}
         />
       )}
-      <nav className="flex items-center justify-between border-b border-border px-5 py-4">
-        <Link href="/" className="mono text-[15px] font-semibold">
-          ping<span className="text-[color:var(--faint)]">.chat</span>
-        </Link>
-        <div className="flex items-center gap-3 text-sm">
-          <span className="mono text-muted">@{profile.username}</span>
-          <button onClick={onSignOut} className="text-muted transition hover:text-text">
-            Sign out
+      <AppTabs
+        active="chats"
+        username={profile.username}
+        onSignOut={onSignOut}
+        action={
+          <button onClick={() => setShowNewGroup(true)} aria-label="New group" className={round}>
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
           </button>
-        </div>
-      </nav>
-      <AppTabs active="chats" />
+        }
+      />
 
       <div className="flex flex-col gap-5 px-5 py-7">
         {pushState === "unsupported" ? (
