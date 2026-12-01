@@ -352,7 +352,7 @@ export default function AgentsPage() {
                 </div>
               )}
 
-              {room.length > 0 && room.every((m) => m.text === LOCKED) ? (
+              {room.length > 0 && room.every((m) => isSealed(m.text)) ? (
                 // A phone without the room key gets one explanation, not a lock per line.
                 <div className="flex flex-col gap-2">
                   <p className="label">ROOM</p>
