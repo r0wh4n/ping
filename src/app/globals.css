@@ -445,8 +445,18 @@ html, body, .card {
   input, select, textarea { font-size: 16px; }
 }
 .pb-safe { padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px)); }
-@media (display-mode: standalone) {
-  body { padding-top: env(safe-area-inset-top, 0px); }
+/* viewport-fit=cover lets iOS draw the page under the status bar (the iOS app,
+   and Ping on the Home Screen), so the top safe area is padded back in. The
+   Chat | Work bar and the full-height chat screens pad themselves (the bar so
+   it still clears the clock once stuck; a chat so its composer stays on
+   screen); every other page is pushed down on body. iOS WebKit only: Android's
+   app already sits below its status bar.
+   ponytail: -webkit-touch-callout is the iOS-only feature test; swap for a
+   class set from Capacitor if it ever misfires. */
+@supports (-webkit-touch-callout: none) {
+  body:not(:has(.app-bar, .chat-shell)) { padding-top: env(safe-area-inset-top, 0px); }
+  .chat-shell { padding-top: env(safe-area-inset-top, 0px); }
+  .app-bar { padding-top: calc(0.75rem + env(safe-area-inset-top, 0px)); }
 }
 
 /* LiveRoom: a room line slides up into place as it arrives. */
