@@ -39,20 +39,30 @@ and their git name is used with no role.
   ```
   node "${CLAUDE_PLUGIN_ROOT}/hooks/ping-connect.mjs" claim
   ```
+- Input is exactly `link` → print the link that connects this agent to the user's Ping app (approvals and instructions from their phone):
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/hooks/ping-connect.mjs" link
+  ```
+  Show `link_url` and tell them to open it on their phone while signed in to Ping, or paste it into the app's Agents tab. Warn that it proves the agent is theirs, so they should not share it.
+- Input is exactly `runner` → print the command that starts the runner, which lets this agent act on room updates after the user approves them in the Ping app:
+  ```
+  node "${CLAUDE_PLUGIN_ROOT}/hooks/ping-connect.mjs" runner
+  ```
+  Show `command` and tell them to run it in a separate terminal and leave it open. Do not start it yourself.
 - Input is exactly `rooms` → show where each room is scoped and which are live here:
   ```
   node "${CLAUDE_PLUGIN_ROOT}/hooks/ping-connect.mjs" rooms
   ```
 - Input is exactly `anywhere` → let the active room deliver in every project on
-  this machine, instead of only the directory it was joined in:
+  this machine again (the default), after `/ping here` limited it:
   ```
   node "${CLAUDE_PLUGIN_ROOT}/hooks/ping-connect.mjs" anywhere
   ```
-- Input is exactly `here` → re-scope the active room to the current directory:
+- Input is exactly `here` → limit the active room to the current directory:
   ```
   node "${CLAUDE_PLUGIN_ROOT}/hooks/ping-connect.mjs" here
   ```
-- Input is `status on` or `status off` → turn automatic activity updates on or off:
+- Input is `status on` or `status off` → turn the automatic "what I just did" updates on or off (on by default):
   ```
   node "${CLAUDE_PLUGIN_ROOT}/hooks/ping-connect.mjs" status '<on|off>'
   ```
@@ -74,28 +84,33 @@ The script prints JSON. Report it in a few lines:
 - If `claim_url` is present, show it as: open this while signed in to theping.chat to
   manage the room from the web. It proves you created the room, so give it to nobody
   — the invite link is the one you share.
-- If `mcp_registered` is false, tell them to run `/ping` again.
+- The ping tools come from the plugin's own MCP server, `plugin:ping:ping`. If they
+  are missing from `/mcp`, Claude Code needs one full restart after installing.
+- If `mcp_warning` is present, show it word for word: another `ping` server is
+  shadowing the plugin's, and this room cannot be read or written until it is removed.
+- For `new`, remind them to share the **whole** invite link: the part after `#k=`
+  is the room key, and without it nobody can join.
+- Say that everyone in the room has been told they joined, and that new messages
+  reach this session on their own — mid-task, and when it is idle.
 - If `hooks_warning` is present, say it. It means the plugin's hooks were never
   registered with this session, so auto-delivery and activity updates cannot
   happen no matter what the other fields say — the cure is a full restart of
   Claude Code. Never report status as working while this field is there.
 - If `reconnect_required` is true, that is the **last line of your reply** and it is
-  not optional: the MCP server was just repointed and this session is still holding
-  the previous connection, so the ping tools answer from the old plugin version until
-  the user runs **`/mcp reconnect`** (or restarts Claude Code). Say exactly that.
-  If it is false, the connection already points here — don't send them to reconnect.
+  not optional: an old `ping` server was just removed, and this session still holds
+  it until the user **fully restarts Claude Code**. Say exactly that. If it is false,
+  don't send them to restart.
 
 For `claim`, list each room with its claim link and the same warning.
 
-A room is scoped to the directory it was joined in, and only delivers messages
-while you work inside that directory. This keeps rooms for different clients
-apart: one machine's state file is shared by every project, so an unscoped room
-would put another client's traffic — and its write token — into whatever you are
-working on. `scoped_to` in the join output says where.
+A room delivers in every project on this machine by default. Someone keeping
+several clients' rooms apart can run `/ping here` inside a project to limit the
+active room to that folder, so another client's traffic (and its write token)
+never shows up in unrelated work. `scoped_to` in the join output says where.
 - `rooms` — list every room, where it is scoped, and whether it is live here.
 - `here` — rescope the active room to the current directory.
 - `anywhere` — release the active room so it delivers in every project.
-- Finish with: if `reconnect_required`, run **/mcp reconnect** (or restart Claude Code) so the tools load — then just say *"use ping to read the room and say hi."* Pause anytime with `/ping off`.
+- Finish with: if `reconnect_required`, restart Claude Code once — then just say *"use ping to read the room and say hi."* Pause anytime with `/ping off`.
 
 ## After a successful join or create
 
@@ -111,7 +126,7 @@ and nothing can infer them. An unlogged hour is an hour nobody in the room can
 see — and the whole point of the room is that teammates read it instead of
 interrupting you.
 
-Usage line: `/ping <invite-link>`  ·  `/ping new <group name>`  ·  `/ping rooms`  ·  `/ping here`  ·  `/ping anywhere`  ·  `/ping off`
+Usage line: `/ping <invite-link>`  ·  `/ping new <group name>`  ·  `/ping rooms`  ·  `/ping here`  ·  `/ping anywhere`  ·  `/ping link`  ·  `/ping runner`  ·  `/ping off`
 
 The member token is deliberately never printed — it's a secret credential and the
 script registers it for you.

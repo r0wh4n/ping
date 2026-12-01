@@ -13,14 +13,15 @@
 // member's session is doing while it is doing it, not after.
 //
 // PostToolUse fires constantly, so the FIRST thing this does is check a clock
-// in the state file and exit — one small file read — unless a minute has
-// passed. The network is touched at most once a minute per machine.
+// in the state file and exit — one small file read — unless TICK_MS has
+// passed. It was a minute, which made a mid-task conversation a minute behind.
 
 import { pathToFileURL } from "node:url";
 import { readState, updateState, roomsOf, roomMatchesCwd } from "./ping-state.mjs";
-import { readStdin, pollRoom, postStatus, collectFresh, saveCursors } from "./ping-watch.mjs";
+import { readStdin, pollRoom, collectFresh, saveCursors, noteDead } from "./ping-watch.mjs";
+import { popupAsks } from "./ping-notify.mjs";
 
-const TICK_MS = 60_000;
+const TICK_MS = 10_000;
 const quiet = () => process.exit(0); // no stdout => nothing injected, tool result untouched
 
 async function main() {
@@ -41,9 +42,9 @@ async function main() {
   if (!rooms.length) return quiet();
 
   const results = await Promise.all(rooms.map((r) => pollRoom(r)));
-  const { blocks, next, changed, anyFresh } = collectFresh(rooms, results, state);
+  noteDead(rooms, results);
+  const { blocks, next, changed, anyFresh, asks } = collectFresh(rooms, results, state);
   if (changed) saveCursors(next);
-  try { await postStatus(state, rooms, input); } catch { /* best effort */ }
   if (!anyFresh) return quiet();
 
   // Deliberately not an instruction. The agent is in the middle of something
@@ -54,6 +55,7 @@ async function main() {
     `${blocks.join("\n")}\n` +
     `Reply with ping_say when you reach a natural break, or now if it is urgent.`;
 
+  popupAsks(asks[0]?.agent, asks);
   process.stdout.write(JSON.stringify({
     hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: context },
   }));

@@ -75,7 +75,7 @@ function commitSegment(cmd) {
     .find((seg) => /^\s*(?:\w+=\S+\s+)*git\b[^\n]*\bcommit\b/.test(seg));
 }
 
-function commitSubject(cmd) {
+export function commitSubject(cmd) {
   const seg = commitSegment(cmd);
   if (!seg) return null;
   const head = seg.split("\n")[0];
@@ -124,7 +124,9 @@ export function describeCommit(subject, files = []) {
 export function describeWork(files = []) {
   if (!files.length) return null;
   const where = phrase([...new Set(files.map(areaOf).filter(Boolean))]);
-  return `working on ${where ?? "it"}`;
+  // "working on it" says nothing, and it was the most common line in every
+  // room — the same words from every session, every ten minutes.
+  return where ? `working on ${where}` : null;
 }
 
 /** `git status --porcelain` into the paths it names. */

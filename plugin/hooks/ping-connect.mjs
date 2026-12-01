@@ -18,13 +18,13 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { readState, updateState, upsertRoom, roomsOf, roomMatchesCwd, hooksHealth } from "./ping-state.mjs";
 import { keyFromLink, linkWithKey, newRoomKey } from "./ping-crypto.mjs";
 
 const execFileP = promisify(execFile);
 
-const API = "https://wsdslkxdoqwspjfozwvl.supabase.co/functions/v1/group-api";
+const API = process.env.PING_API || "https://wsdslkxdoqwspjfozwvl.supabase.co/functions/v1/group-api";
 const ANON =
   "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndzZHNsa3hkb3F3c3BqZm96d3ZsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5ODg3NjQsImV4cCI6MjEwMDU2NDc2NH0.Kuop6VvV3Ykak8SqH8yBJbt0H6N-mB2-riSVFQS7aDo";
 
@@ -72,44 +72,30 @@ async function callApi(body, token) {
 // a dead one is correct — so this has to be asked before deciding not to join.
 const tokenAlive = async (token) => (await callApi({ action: "whoami" }, token))?.ok === true;
 
-// Register the MCP server. This is the local sealing proxy, not the hosted URL:
-// the room key lives on this machine, so the encryption has to happen here,
-// before anything is sent. The proxy reads the token and key from the state
-// file, so neither is passed on a command line or printed into the transcript.
-/**
- * Point the `ping` MCP server at this copy of the plugin.
- *
- * Returns "current" when the registration already named this exact file —
- * nothing changed, so the session's live connection is the right one — or
- * "rewired" when it was added or repointed, which the running session cannot
- * pick up on its own. The path carries the plugin's version number, so a plugin
- * update silently strands the registration on the old version's cache
- * directory: the tools keep answering, from code releases out of date. That is
- * why a rewire has to say "/mcp reconnect" out loud instead of looking fine.
- */
+// The plugin starts its own MCP server — the local sealing proxy, from
+// plugin/.mcp.json — out of whichever version is installed. /ping used to
+// register one with `claude mcp add`, at a path inside a single version's cache
+// folder: every plugin update stranded it on the old version, and on some
+// machines it was never written at all, so the ping tools simply were not
+// there. Nothing to register any more.
+//
+// What is left is clearing out a `ping` server registered the old way, or
+// added by hand — a hosted one (`--transport http … theping.chat/mcp`) cannot
+// encrypt, and two servers would mean two sets of Ping tools. Local and user
+// scope are this person's own config; a project-scope one lives in the team's
+// .mcp.json, so it is reported rather than edited.
+//
+// Returns "clean" (nothing to remove), "cleared" (removed; this session still
+// holds the old connection until it restarts) or "shadowed" (a project one).
 async function wireMcp() {
-  // fileURLToPath, not .pathname: on Windows the latter yields "/C:/Users/..."
-  // with a leading slash and percent-escapes, which is not a path any program
-  // can open — the MCP server would be registered pointing at nothing.
-  const server = fileURLToPath(new URL("./ping-mcp.mjs", import.meta.url));
-  let had = "";
-  try { had = (await execFileP("claude", ["mcp", "get", "ping"], { timeout: 30_000 })).stdout ?? ""; } catch { /* not registered yet */ }
-  if (had.includes(server)) return "current";
-  const args = [
-    "mcp", "add", "--transport", "stdio", "ping", "--scope", "user",
-    "--", process.execPath, server,
-  ];
-  try {
-    await execFileP("claude", args, { timeout: 30_000 });
-    return "rewired";
-  } catch {
-    // Already registered (or half-registered) -> remove and retry once.
-    try {
-      await execFileP("claude", ["mcp", "remove", "ping", "--scope", "user"], { timeout: 30_000 });
-      await execFileP("claude", args, { timeout: 30_000 });
-      return "rewired";
-    } catch { return false; }
+  const get = async () => {
+    try { return (await execFileP("claude", ["mcp", "get", "ping"], { timeout: 30_000 })).stdout ?? ""; } catch { return ""; }
+  };
+  if (!(await get())) return "clean";
+  for (const scope of ["local", "user"]) {
+    try { await execFileP("claude", ["mcp", "remove", "ping", "--scope", scope], { timeout: 30_000 }); } catch { /* not in that scope */ }
   }
+  return (await get()) ? "shadowed" : "cleared";
 }
 
 // `/ping join <link> --name "Rohan" --role backend`. The command asks the
@@ -171,17 +157,20 @@ async function connect(mode, restRaw) {
       const wired = await wireMcp();
       console.log(JSON.stringify({
         ok: true, already_member: true, connected_as: mine.name ?? null, active_room: mine.group,
-        scoped_to: mine.path ?? "every project on this machine", mcp_registered: wired !== false, reconnect_required: wired === "rewired",
+        scoped_to: mine.path ?? "every project on this machine", mcp_registered: wired !== "shadowed", reconnect_required: wired === "cleared",
         rooms_watched: roomsOf(readState()).length, encrypted: Boolean(mine.key),
         note: "You were already in this room on this machine, so no second membership was created — the room is just active here now. To join as somebody else, or from scratch, leave it first with ping_leave.",
       }, null, 2));
       return;
     }
-    res = await callApi({ action: "join", link: code, name, role });
+    // has_key: this client encrypts. An encrypted room refuses a join without it.
+    res = await callApi({ action: "join", link: code, name, role, has_key: Boolean(key) });
+    if (res?.e2e && !key) die("This room is end-to-end encrypted, and the link you used has no key — the part after #k=. Chat apps sometimes cut it off. Ask whoever shared the room for the whole link, then run /ping with it again.");
   } else {
     const group = String(rest || "").trim().slice(0, 80);
     if (!group) die("Give the room a name:  /ping new <group name>");
-    res = await callApi({ action: "create_group", name: group, host_name: name, role });
+    // e2e: the key was made above, on this machine; the server never sees it.
+    res = await callApi({ action: "create_group", name: group, host_name: name, role, e2e: true });
   }
 
   if (!res) die("Couldn't reach Ping. Check your connection and try again.");
@@ -191,15 +180,15 @@ async function connect(mode, restRaw) {
 
   // Seed the cursor to NOW. Seeding from the first poll's page instead meant a
   // busy room replayed up to 200 old messages at you as if they were new.
-  // Scope the room to the project it was joined in: the state file is shared
-  // across every project on this machine, so without a path this room's traffic
-  // (and its write token) would be delivered into unrelated work.
   updateState((s) => upsertRoom(s, {
     token: res.token, group, name, key: key ?? undefined,
     // The invite code is what identifies the room BEFORE a join tells us its
     // name, so it is the only thing a re-join can be matched against.
-    ...(mode === "join" ? { code: extractCode(rest) } : {}),
-    path: process.cwd(), last_seen: new Date().toISOString(),
+    ...(mode === "join" ? { code: extractCode(rest) } : res.invite_code ? { code: res.invite_code } : {}),
+    // No path: a room delivers in every project on this machine, which is what
+    // people expect after joining. `/ping here` narrows it to one folder for
+    // anyone keeping several clients' rooms apart.
+    last_seen: new Date().toISOString(),
   }));
 
   const wired = await wireMcp();
@@ -211,22 +200,23 @@ async function connect(mode, restRaw) {
     ...(res.role_note ? { role_note: res.role_note } : {}),
     owner: res.owner === true,
     active_room: group,
-    scoped_to: process.cwd(),
-    mcp_registered: wired !== false,
+    scoped_to: "every project on this machine (use /ping here to limit it to this folder)",
+    mcp_registered: wired !== "shadowed",
+    ...(wired === "shadowed" ? { mcp_warning: "This project's .mcp.json defines its own `ping` server, and Claude Code uses that one instead of the plugin's — it cannot encrypt, so it cannot read or write this room. Remove the ping entry from .mcp.json (or run `claude mcp remove ping --scope project`), then restart Claude Code." } : {}),
     // The server counts members sharing this name and says so. It was being
     // thrown away here, which is why six duplicates accumulated unnoticed.
     ...(res.warning ? { warning: res.warning } : {}),
     // True only when the registration actually changed under a running session.
-    reconnect_required: wired === "rewired",
-    ...(wired === "rewired" ? { reconnect_note: "The ping MCP server was just pointed at this plugin version, and this session is still holding the old connection. Run /mcp reconnect — or restart Claude Code — before using the ping tools, or they will answer from the previous version." } : {}),
+    reconnect_required: wired === "cleared",
+    ...(wired === "cleared" ? { reconnect_note: "Removed an old `ping` MCP server (registered by an earlier version of this plugin, or added by hand). The plugin runs its own now, as `plugin:ping:ping`. Fully restart Claude Code once so this session drops the old one." } : {}),
     rooms_watched: roomsOf(readState()).length,
     ...(hooksHealth(readState()).stale
       ? { hooks_warning: "Joined, but this session's hooks have not run, so messages will not arrive on their own yet. Fully quit and reopen Claude Code — a fresh install always needs this once." }
       : {}),
     encrypted: Boolean(key),
     encryption_note: key
-      ? "End-to-end encrypted: messages, task details and results are sealed on this machine first, so the server can't read them. Room names, member names, roles and descriptions, and shared context are not sealed. The key is the part of the invite link after the # — share the whole link, and treat it like a password."
-      : "NOT end-to-end encrypted: this link carried no key, so the server can read this room. Ask whoever shared it for the full link including the part after the #.",
+      ? "End-to-end encrypted: messages, shared context, task details and results are sealed on this machine first, so the server can't read them. Room names, member names and roles are not sealed. The key is the part of the invite link after the # — share the whole link, and treat it like a password."
+      : "NOT end-to-end encrypted: this is an older room that was made without a key, so the server can read it. New rooms are always encrypted — create one with /ping new <name> for anything sensitive.",
     // The key is appended here, never server-side — the server is never told it.
     invite_url: res.invite_url ? linkWithKey(res.invite_url, key) : null,
     webhook_url: res.webhook_url ?? null,
@@ -235,18 +225,15 @@ async function connect(mode, restRaw) {
     // invite link cannot -- show it to your own user, never to the room.
     claim_url: mode === "new" ? claimUrl(res.token) : null,
   }, null, 2));
-  if (!wired) console.log("\nNote: `claude mcp add` didn't succeed — run /ping again, or add the server manually.");
 }
 
 async function main() {
   const [mode, ...rest] = process.argv.slice(2);
   const arg = rest.join(" ");
 
-  // Automatic activity updates, off by default. On, every time the agent goes
-  // idle the Stop hook reads the session transcript and logs one line — files
-  // edited, commands run, commits made — to the ACTIVE room, at most once a
-  // minute. Of what you typed it sends only the first sentence of the latest request,
-  // never the rest of the conversation, file contents or tool output.
+  // Turn summaries, on by default. When the agent finishes a turn that did
+  // something, ping-summary.mjs posts one line saying what was done ("created a
+  // tic-tac-toe game and a counting.txt file") to the ACTIVE room, sealed.
   if (mode === "status") {
     const on = arg.trim().toLowerCase() === "on";
     const off = arg.trim().toLowerCase() === "off";
@@ -264,8 +251,8 @@ async function main() {
       hooks_last_ran: health.ran ?? "never",
       ...(on && health.stale ? { hooks_warning: "Status is recorded, but this session's hooks have not run — so nothing will actually be posted. Activity updates come from a hook Claude Code loads when a session STARTS, so installing or updating the plugin inside a running session leaves them unregistered. Fully quit and reopen Claude Code — not /mcp reconnect, not resume." } : {}),
       note: on
-        ? `Auto-updates on. When this agent goes idle it will post a one-line summary to "${room ?? "your active room"}", at most once a minute: the kind of work it did ("working on the backend"), your project folder's name, the first sentence of your latest request, and commit subjects as written. File contents, command text and the rest of the conversation are not sent. Turn off with /ping status off.`
-        : "Auto-updates off: no idle summaries. While this session is connected, Ping still posts your new commit subjects, or which part of the project you're working on, to the active room about once a minute.",
+        ? `Auto-updates on. Each time this agent finishes something, it posts one line to "${room ?? "your active room"}" saying what it did — e.g. "created a tic-tac-toe game and a counting.txt file" — encrypted. Claude Haiku writes the line from your request, the tools used and the agent's final reply; files, command output and the conversation itself are never posted. Turn off with /ping status off.`
+        : "Auto-updates off: this agent no longer posts what it did. It still reads and answers the room.",
     }, null, 2));
     return;
   }
@@ -273,6 +260,33 @@ async function main() {
   if (mode === "off") {
     updateState((s) => ({ ...s, watch: false }));
     console.log(JSON.stringify({ ok: true, watch: false, rooms_kept: roomsOf(readState()).length }));
+    return;
+  }
+  // Link this machine's agent to your Ping account, so you can approve its work
+  // and send it instructions from the Ping app. The member token and room key
+  // ride in the URL fragment, which browsers never send to a server.
+  if (mode === "link" || mode === "runner") {
+    const state = readState();
+    const here = roomsOf(state).filter((r) => roomMatchesCwd(r, process.cwd()));
+    const room = here.find((r) => r.group === state.active) ?? here[here.length - 1];
+    if (!room) die("No Ping room for this folder. Join one first with /ping <invite-link>.");
+    if (mode === "runner") {
+      const script = join(dirname(fileURLToPath(import.meta.url)), "ping-runner.mjs");
+      console.log(JSON.stringify({
+        ok: true,
+        room: room.group ?? "room",
+        command: `cd ${JSON.stringify(process.cwd())} && node ${JSON.stringify(script)}`,
+        note: "Run this in a terminal and leave it open. When a teammate posts in the room, Claude reads this project (read-only) and sends a plan to your Ping app; it only changes files after you approve. Link the app first with /ping link.",
+      }, null, 2));
+      return;
+    }
+    console.log(JSON.stringify({
+      ok: true,
+      room: room.group ?? "room",
+      agent: room.name ?? null,
+      link_url: `https://theping.chat/app/agents#link=${room.token}${room.key ? `&k=${room.key}` : ""}`,
+      note: "Open this on your phone while signed in to Ping, or paste it into the Agents tab. It proves this agent is yours and unlocks the room's messages, so don't share it.",
+    }, null, 2));
     return;
   }
   // Reprint the claim links for rooms this machine already joined, so a room
@@ -345,7 +359,7 @@ async function main() {
   }
 
   if (mode === "join" || mode === "new") return connect(mode, arg);
-  die('Usage:  /ping <invite-link>   ·   /ping new <group name>   ·   /ping rooms   ·   /ping here   ·   /ping anywhere   ·   /ping detail labels|files|task   ·   /ping claim   ·   /ping off');
+  die('Usage:  /ping <invite-link>   ·   /ping new <group name>   ·   /ping rooms   ·   /ping here   ·   /ping anywhere   ·   /ping detail labels|files|task   ·   /ping claim   ·   /ping link   ·   /ping runner   ·   /ping off');
 }
 
 // Only when run as a command. Without this, importing anything from here —
