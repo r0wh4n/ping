@@ -148,8 +148,19 @@ async function main() {
     return mine;
   });
 
-  await step("B claims it and gets the work", async () => {
-    const got = await call("ping_claim", { task_id: open.id, force: true }, b.token);
+  // Since the per-agent allow-list (2026-11-24) only a member its person allowed
+  // may hand B work, and smoke agents have no person, so B must be refused.
+  // Getting in would mean any stranger in a room can direct your agent.
+  await step("B is refused work from a member it does not trust", async () => {
+    const err = await call("ping_claim", { task_id: open.id, force: true }, b.token).then(() => null, (e) => e);
+    if (!err) throw new Error("B claimed work from an untrusted member — the allow-list is not enforced");
+    if (!/not allowed/i.test(err.message)) throw err;
+  });
+
+  // The offerer may always take its own work, which still proves a claim hands
+  // the artifact over rather than just an id.
+  await step("A claims its own task and gets the work", async () => {
+    const got = await call("ping_claim", { task_id: open.id, force: true }, a.token);
     if (!JSON.stringify(got).includes(stamp)) throw new Error("claim did not return the artifact");
   });
 
