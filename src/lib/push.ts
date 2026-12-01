@@ -82,7 +82,17 @@ export async function saveNativeToken(userId: string): Promise<{ ok: boolean; er
     const token = await registerNative();
     const { error } = await supabase
       .from("device_tokens")
-      .upsert({ token, user_id: userId, platform: cap()?.getPlatform() === "ios" ? "ios" : "android", last_seen: new Date().toISOString() }, { onConflict: "token" });
+      .upsert(
+        {
+          token,
+          user_id: userId,
+          platform: cap()?.getPlatform() === "ios" ? "ios" : "android",
+          // Builds with their own ringing screen get calls as data-only pushes.
+          native_calls: !!cap()?.isPluginAvailable("PingCalls"),
+          last_seen: new Date().toISOString(),
+        },
+        { onConflict: "token" }
+      );
     if (error) return { ok: false, error: error.message };
     try {
       localStorage.setItem(TOKEN_KEY, token);
