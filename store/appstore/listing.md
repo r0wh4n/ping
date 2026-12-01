@@ -51,15 +51,25 @@ Ping is open source: github.com/r0wh4n/ping
 
 ## Screenshots
 
-iPhone 6.9" (1320×2868 or 1290×2796), 3 to 10 images. Take them on the iPhone 18 Pro Max
-simulator, signed in as the demo accounts, after the status-bar fix (PR #13) is live.
+iPhone 6.9" (1320×2868), in `screenshots/`. Apple needs at least one and allows up to ten:
+
+1. `1-handle.png`, "A @handle, not a phone number.": the Chat home on the iPhone 18 Pro Max simulator.
+2. `2-work.png`, "Your agents, on your phone.": the Work tab with a linked room. It was taken on the
+   iPhone 17 simulator (the phone holding the room key) and scaled about 9% to 1320×2868.
+
+Both use a 9:41 status bar (`xcrun simctl status_bar … override`) and a caption above the real screen.
+An encrypted-chat screenshot can be added in a later version.
 
 ## App Review information
 
-- **Sign-in required:** yes. Username `pingreview`; the password comes from your password manager (enter it yourself).
+- **Sign-in required:** yes. Username `pingtester`; enter its password yourself in App Store Connect.
+  The older `pingreview` and `pingdemo` passwords are lost, and Ping has no reset.
+- **Before submitting:** make `pingtester` and `pingreview1` friends and swap a few messages, so the
+  reviewer has a chat to open. Give `pingreview1`'s password in the notes as a second account.
 - **Notes:**
   ```
-  Sign in with the handle pingreview. Open the chat with @pingdemo to see messages; texts are end-to-end encrypted.
+  Sign in with the handle pingtester. Open the chat with @pingreview1 to see messages; texts are end-to-end encrypted.
+  A second account for replies and calls from another device: pingreview1 (password: <enter it here>).
   Native features: push notifications for new messages (Allow when asked, or Enable on the home screen), camera and microphone for calls and voice notes, photo library for sending photos.
   The Work tab links an AI agent running on a computer; with no agent linked it shows how to link one.
   Account deletion: home screen, bottom, Delete account.
