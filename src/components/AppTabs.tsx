@@ -34,7 +34,7 @@ export default function AppTabs({
   return (
     // Solid black, no backdrop-blur: a blur makes the header the containing block
     // for fixed children, and the menu's full-screen backdrop would shrink to it.
-    <header className="sticky top-0 z-30 flex items-center justify-between gap-3 bg-black px-4 py-3">
+    <header className="app-bar sticky top-0 z-30 flex items-center justify-between gap-3 bg-black px-4 py-3">
       {/* ponytail: <details> instead of a menu component; the backdrop closes it on an outside tap. */}
       <details className="relative">
         <summary aria-label="Account" className={`${round} list-none [&::-webkit-details-marker]:hidden`}>

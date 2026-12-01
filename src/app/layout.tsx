@@ -34,7 +34,9 @@ export const metadata: Metadata = {
 };
 
 // Ping is black, always: one palette, no theme to pick or to flash on load.
-export const viewport: Viewport = { themeColor: "#000000", colorScheme: "dark" };
+// viewport-fit=cover: the page owns the area under the iPhone status bar and
+// pads it itself (globals.css), so env(safe-area-inset-*) reports real values.
+export const viewport: Viewport = { themeColor: "#000000", colorScheme: "dark", viewportFit: "cover" };
 
 export default function RootLayout({
   children,
