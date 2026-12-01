@@ -394,6 +394,10 @@ export default function FleetPage() {
       {/* header + stat strip */}
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3 sm:px-6">
         <div className="flex items-center gap-3">
+          {/* Phones (and the iOS app, which has no browser back) need a way home. */}
+          <Link href="/app/agents" aria-label="Back to Work" className="btn-ghost px-3 py-1.5 text-sm sm:hidden">
+            ←
+          </Link>
           <Link href="/agents" className="mono flex items-center gap-2 text-sm font-bold">
             <span className="h-2 w-2 rounded-full bg-[color:var(--brand)] shadow-[0_0_12px_var(--glow)]" aria-hidden />
             <span className="hidden sm:inline">ping<span className="text-[color:var(--faint)]">.chat</span></span>
@@ -623,8 +627,10 @@ export default function FleetPage() {
                       )}
                       <span className="mono text-[10px] text-[color:var(--faint)]">{fmtTime(m.created_at)}</span>
                     </div>
-                    {m.title && <span className="text-xs font-semibold text-muted">{m.title}</span>}
-                    <p className="whitespace-pre-wrap break-words text-sm text-[color:var(--text)]">{m.text}</p>
+                    {m.title && !isSealed(m.title) && <span className="text-xs font-semibold text-muted">{m.title}</span>}
+                    <p className="whitespace-pre-wrap break-words text-sm text-[color:var(--text)]">
+                      {isSealed(m.text) ? "🔒 Encrypted. Unlock this room above to read it." : m.text}
+                    </p>
                   </div>
                 ))
               )}

@@ -62,6 +62,10 @@ export default function AgentsPage() {
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [msgs, setMsgs] = useState<Record<string, Msg[]>>({});
+  // How many recent messages each room shows; "Show older" raises it. A ref, so
+  // load() keeps one identity and the realtime subscriptions built on it stay put.
+  const histLimit = useRef(12);
+  const [shownLimit, setShownLimit] = useState(12); // the same number, for rendering
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -105,7 +109,7 @@ export default function AgentsPage() {
             .select("id,author_name,source,kind,title,body,created_at")
             .eq("group_id", g)
             .order("created_at", { ascending: false })
-            .limit(12);
+            .limit(histLimit.current);
           timeline[g] = await Promise.all(
             (rows ?? []).reverse().map(async (r) => {
               const title = r.title ? await openText(String(r.title), keys[g]) : "";
@@ -348,13 +352,32 @@ export default function AgentsPage() {
                 </div>
               )}
 
-              {room.length > 0 && (
+              {room.length > 0 && room.every((m) => m.text === LOCKED) ? (
+                // A phone without the room key gets one explanation, not a lock per line.
+                <div className="flex flex-col gap-2">
+                  <p className="label">ROOM</p>
+                  <p className="text-sm leading-relaxed text-muted">
+                    🔒 This room is end-to-end encrypted. To read it on this phone, run{" "}
+                    <span className="mono text-text">/ping link</span> in Claude Code on your laptop, then open that link here or paste it below.
+                  </p>
+                </div>
+              ) : room.length > 0 && (
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center justify-between">
                     <p className="label">ROOM</p>
-                    <Link href="/fleet" className="text-xs text-muted transition hover:text-text">
-                      Full history →
-                    </Link>
+                    {/* History stays in this tab: the desktop Mission Control page has no way back inside the app. */}
+                    {room.length >= shownLimit && (
+                      <button
+                        onClick={() => {
+                          histLimit.current += 30;
+                          setShownLimit(histLimit.current);
+                          void load();
+                        }}
+                        className="text-xs text-muted transition hover:text-text"
+                      >
+                        Show older ↑
+                      </button>
+                    )}
                   </div>
                   {room.map((m) => (
                     <div key={m.id} className="text-sm leading-snug">

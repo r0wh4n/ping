@@ -1,6 +1,14 @@
 import UIKit
 import Capacitor
 
+// The app has no browser chrome, so iOS's edge swipe is the back button: it
+// walks the web view's history like Safari does. Main.storyboard uses this.
+class MainViewController: CAPBridgeViewController {
+    override func capacitorDidLoad() {
+        webView?.allowsBackForwardNavigationGestures = true
+    }
+}
+
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
 
