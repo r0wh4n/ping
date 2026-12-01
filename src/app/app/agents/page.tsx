@@ -6,7 +6,7 @@ import { useProfile } from "@/hooks/useProfile";
 import { supabase } from "@/lib/supabase";
 import { getRoomKey, importRoomKey, isSealed, keyFromInput, openText, sealText, setRoomKey } from "@/lib/roomKeys";
 import Avatar from "@/components/Avatar";
-import AppTabs from "@/components/AppTabs";
+import AppTabs, { round } from "@/components/AppTabs";
 import Markdown from "@/components/Markdown";
 
 // Agents, on your phone. Each agent you link (from `/ping link` on the laptop it
@@ -52,7 +52,7 @@ const LOCKED = "🔒 This phone can't read it yet. Open the link from /ping link
 const shown = (v: string | null) => (v && isSealed(v) ? LOCKED : (v ?? ""));
 
 export default function AgentsPage() {
-  const { profile, ready } = useProfile();
+  const { profile, ready, signOut } = useProfile();
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [msgs, setMsgs] = useState<Record<string, Msg[]>>({});
@@ -216,13 +216,18 @@ export default function AgentsPage() {
 
   return (
     <main className="mx-auto min-h-dvh w-full max-w-2xl pb-safe">
-      <nav className="flex items-center justify-between border-b border-border px-5 py-4">
-        <Link href="/" className="mono text-[15px] font-semibold">
-          ping<span className="text-[color:var(--faint)]">.chat</span>
-        </Link>
-        <span className="mono text-sm text-muted">@{profile.username}</span>
-      </nav>
-      <AppTabs active="agents" />
+      <AppTabs
+        active="agents"
+        username={profile.username}
+        onSignOut={signOut}
+        action={
+          <Link href="/setup" aria-label="Add an agent" className={round}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </Link>
+        }
+      />
 
       <div className="flex flex-col gap-5 px-5 py-7">
         {note && (
