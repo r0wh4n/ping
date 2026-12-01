@@ -88,15 +88,109 @@ async function fcmBearer() {
   };
   return fcmAuth.token;
 }
-// Same notification to every app install of these people. A token FCM says is
-// unregistered (app removed, data cleared) is dropped.
+// The iOS app gets its notifications straight from APNs. APNS_KEY is the .p8
+// key Apple issues (PEM text), with its APNS_KEY_ID and the APNS_TEAM_ID.
+const APNS = (()=>{
+  const key = Deno.env.get("APNS_KEY"), kid = Deno.env.get("APNS_KEY_ID"), iss = Deno.env.get("APNS_TEAM_ID");
+  return key && kid && iss ? {
+    key,
+    kid,
+    iss
+  } : null;
+})();
+let apnsAuth = null;
+// Apple refuses a provider token refreshed more often than every 20 minutes and
+// one older than an hour, so each instance signs one and keeps it for 50.
+// ponytail: per-instance cache; many warm instances at once could trip
+// TooManyProviderTokenUpdates, share the token through the database if they do.
+async function apnsBearer() {
+  if (!APNS) return null;
+  const now = Math.floor(Date.now() / 1000);
+  if (apnsAuth && now - apnsAuth.iat < 50 * 60) return apnsAuth.token;
+  const der = Uint8Array.from(atob(APNS.key.replace(/-----[^-]+-----|\s/g, "")), (c)=>c.charCodeAt(0));
+  const key = await crypto.subtle.importKey("pkcs8", der, {
+    name: "ECDSA",
+    namedCurve: "P-256"
+  }, false, [
+    "sign"
+  ]);
+  const unsigned = b64url(JSON.stringify({
+    alg: "ES256",
+    kid: APNS.kid
+  })) + "." + b64url(JSON.stringify({
+    iss: APNS.iss,
+    iat: now
+  }));
+  const sig = await crypto.subtle.sign({
+    name: "ECDSA",
+    hash: "SHA-256"
+  }, key, new TextEncoder().encode(unsigned));
+  apnsAuth = {
+    token: unsigned + "." + b64url(sig),
+    iat: now
+  };
+  return apnsAuth.token;
+}
+// "ok", "gone" (drop the token) or "fail". App Store and TestFlight installs
+// hold production tokens; a build run from Xcode holds a sandbox one, which
+// production answers with BadDeviceToken, so that gets one try on the sandbox.
+async function apnsSend(token, n) {
+  if (!/^[0-9a-f]{64,200}$/i.test(token)) return "gone";
+  const bearer = await apnsBearer();
+  if (!bearer) return "fail";
+  const body = JSON.stringify({
+    aps: {
+      alert: {
+        title: n.title,
+        body: n.body
+      },
+      sound: "default",
+      ...n.tag ? {
+        "thread-id": n.tag
+      } : {}
+    },
+    url: n.url
+  });
+  for (const host of [
+    "api.push.apple.com",
+    "api.sandbox.push.apple.com"
+  ]){
+    const res = await fetch(`https://${host}/3/device/${token}`, {
+      method: "POST",
+      headers: {
+        authorization: `bearer ${bearer}`,
+        "apns-topic": "chat.theping.app",
+        "apns-push-type": "alert",
+        "apns-priority": "10",
+        ...n.tag ? {
+          "apns-collapse-id": n.tag
+        } : {}
+      },
+      body
+    }).catch(()=>null);
+    if (!res) return "fail";
+    if (res.ok) return "ok";
+    if (res.status === 410) return "gone";
+    const { reason } = await res.json().catch(()=>({}));
+    if (reason !== "BadDeviceToken") return "fail";
+  }
+  return "gone";
+}
+// Same notification to every app install of these people. A token FCM or APNs
+// says is unregistered (app removed, data cleared) is dropped.
 async function fanOutNative(admin, userIds, n) {
-  const { data: rows } = await admin.from("device_tokens").select("token").in("user_id", userIds);
+  const { data: rows } = await admin.from("device_tokens").select("token,platform").in("user_id", userIds);
   if (!rows?.length) return 0;
-  const bearer = await fcmBearer();
-  if (!bearer) return 0;
+  const bearer = rows.some((r)=>r.platform !== "ios") ? await fcmBearer() : null;
   let sent = 0;
-  await Promise.all(rows.map(async ({ token })=>{
+  await Promise.all(rows.map(async ({ token, platform })=>{
+    if (platform === "ios") {
+      const r = await apnsSend(token, n);
+      if (r === "ok") sent++;
+      else if (r === "gone") await admin.from("device_tokens").delete().eq("token", token);
+      return;
+    }
+    if (!bearer) return;
     const res = await fetch(`https://fcm.googleapis.com/v1/projects/${FCM_SA.project_id}/messages:send`, {
       method: "POST",
       headers: {

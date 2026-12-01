@@ -5,9 +5,9 @@ import { useRouter } from "next/navigation";
 import type { Profile } from "@/hooks/useProfile";
 import { nativePushSupported, pushPermission, saveNativeToken } from "@/lib/push";
 
-// In the Android app: tapping a notification opens the chat it's about, and an
-// install that already allows alerts refreshes its token on every launch, since
-// FCM rotates them now and then. Does nothing in a browser.
+// In the apps: tapping a notification opens the chat it's about, and an install
+// that already allows alerts refreshes its token on every launch, since FCM and
+// APNs rotate them now and then. Does nothing in a browser.
 export function useNativePush(profile: Profile | null) {
   const router = useRouter();
 

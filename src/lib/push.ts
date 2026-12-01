@@ -14,10 +14,10 @@ export function inNativeApp(): boolean {
   return !!cap()?.isNativePlatform();
 }
 
-/** The Android app build that carries the push plugin. iOS joins once APNs is set up. */
+/** An iOS or Android app build that carries the push plugin. */
 export function nativePushSupported(): boolean {
   const c = cap();
-  return !!c?.isNativePlatform() && c.getPlatform() === "android" && c.isPluginAvailable("PushNotifications");
+  return !!c?.isNativePlatform() && c.isPluginAvailable("PushNotifications");
 }
 
 function urlBase64ToUint8Array(base64: string): Uint8Array {
@@ -40,7 +40,7 @@ export function pushSupported(): boolean {
   );
 }
 
-/** Whether alerts are on, off or blocked, in a browser or the Android app. */
+/** Whether alerts are on, off or blocked, in a browser or the apps. */
 export async function pushPermission(): Promise<"granted" | "denied" | "prompt"> {
   if (nativePushSupported()) {
     const { PushNotifications } = await import("@capacitor/push-notifications");
@@ -51,10 +51,12 @@ export async function pushPermission(): Promise<"granted" | "denied" | "prompt">
   return Notification.permission === "default" ? "prompt" : Notification.permission;
 }
 
-// Asks Firebase for this install's token. Rejects if the device can't register.
+// Asks Firebase (Android) or APNs (iOS) for this install's token. Rejects if the
+// device can't register.
 async function registerNative(): Promise<string> {
   const { PushNotifications } = await import("@capacitor/push-notifications");
   // Heads-up banners need a high-importance channel; every FCM message names it.
+  // Android only: iOS rejects, which the catch ignores.
   await PushNotifications.createChannel({ id: "messages", name: "Messages", importance: 4 }).catch(() => {});
   return new Promise<string>((resolve, reject) => {
     const handles: Promise<{ remove: () => Promise<void> }>[] = [];
@@ -71,7 +73,7 @@ async function registerNative(): Promise<string> {
 }
 
 // Stores this install's token for the signed-in person. Also run on each launch,
-// since FCM rotates tokens now and then.
+// since FCM and APNs rotate tokens now and then.
 // ponytail: a token another account still holds (a shared phone that never
 // signed out) fails the upsert under RLS; sign-out deletes the row, so that
 // stays rare. A security-definer claim function fixes it if it ever matters.
@@ -80,7 +82,7 @@ export async function saveNativeToken(userId: string): Promise<{ ok: boolean; er
     const token = await registerNative();
     const { error } = await supabase
       .from("device_tokens")
-      .upsert({ token, user_id: userId, platform: "android", last_seen: new Date().toISOString() }, { onConflict: "token" });
+      .upsert({ token, user_id: userId, platform: cap()?.getPlatform() === "ios" ? "ios" : "android", last_seen: new Date().toISOString() }, { onConflict: "token" });
     if (error) return { ok: false, error: error.message };
     try {
       localStorage.setItem(TOKEN_KEY, token);
@@ -94,8 +96,8 @@ export async function saveNativeToken(userId: string): Promise<{ ok: boolean; er
 }
 
 // Requests permission, registers the service worker, subscribes to push, and
-// stores the subscription for the current user. Idempotent. In the Android app
-// it asks for the notification permission and stores an FCM token instead.
+// stores the subscription for the current user. Idempotent. In the apps it asks
+// for the notification permission and stores an FCM or APNs token instead.
 export async function enablePush(userId: string): Promise<{ ok: boolean; error?: string }> {
   if (nativePushSupported()) {
     const { PushNotifications } = await import("@capacitor/push-notifications");
