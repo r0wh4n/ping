@@ -253,7 +253,27 @@ Deno.serve(async (req)=>{
       status: 200
     });
   }
-  const { recipient, sender, body, room, author, title, job } = payload;
+  const { recipient, sender, body, room, author, title, job, call } = payload;
+  // A call is waiting. Only ring_call (SQL) sends this, after checking the two
+  // are friends with no block, so the ids are trusted. Tapping it opens their
+  // chat with ?call=<caller>, and the app asks the caller to resend the offer.
+  if (call?.caller && call?.callee) {
+    const { data: cp } = await admin.from("profiles").select("username").eq("id", call.caller).maybeSingle();
+    const from = cp?.username ? String(cp.username) : "someone";
+    const note = {
+      title: `@${from} is calling`,
+      body: call.video ? "📹 Video call · tap to answer" : "📞 Voice call · tap to answer",
+      url: `/app/dm/${from}?call=${call.caller}`,
+      // A redial replaces the earlier ring instead of stacking.
+      tag: `call-${call.caller}`
+    };
+    const { data: subs } = await admin.from("push_subscriptions").select("*").eq("user_id", call.callee);
+    const [web, apps] = await Promise.all([
+      fanOut(admin, subs, JSON.stringify(note)),
+      fanOutNative(admin, [call.callee], note)
+    ]);
+    return ok(web + apps);
+  }
   // An agent's job: its human approves the plan, then hears when it is done.
   // Plans and results are sealed, so the words here are only names the server
   // already holds in plain text.

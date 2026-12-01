@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { getIdentity, encryptFor, decryptFrom } from "@/lib/crypto";
@@ -122,6 +123,8 @@ export function useCall(profile: Profile | null) {
   const stateRef = useRef<CallState>("idle");
   const reachTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasRelay = useRef(false); // a TURN server was in the ICE config for this call
+  const lastOffer = useRef<Record<string, unknown> | null>(null); // my offer, resent when a woken callee says "ready"
+  const inboxReady = useRef(false); // my own calls:<me> channel is subscribed
   const [debug] = useState(debugOn);
   const [tracelog, setTracelog] = useState<string[]>([]);
   useEffect(() => {
@@ -257,6 +260,7 @@ export function useCall(profile: Profile | null) {
     local.current = null;
     pending.current = [];
     offer.current = null;
+    lastOffer.current = null;
     const ch = peerCh.current;
     peerCh.current = null;
     peerReady.current = false;
@@ -385,7 +389,13 @@ export function useCall(profile: Profile | null) {
         const conn = makePc(stream, servers);
         const sdp = await conn.createOffer();
         await conn.setLocalDescription(sdp);
-        signal("offer", { from: me, fromName: myName, video, sdp: seal(sdp) });
+        const offerMsg = { from: me, fromName: myName, video, sdp: seal(sdp) };
+        lastOffer.current = offerMsg;
+        signal("offer", offerMsg);
+        // Only an open app hears the offer. This pushes "@me is calling" to their
+        // devices; opening Ping from it sends "ready" and the offer goes again.
+        // (A query builder only runs when awaited or then'd, hence the .then.)
+        supabase.rpc("ring_call", { p_callee: p.id, p_video: video }).then(() => {}, () => {});
         // If the channel never subscribes the offer just sits in the outbox and
         // this side spins forever. Say so instead.
         reachTimer.current = setTimeout(() => {
@@ -444,6 +454,22 @@ export function useCall(profile: Profile | null) {
     finish();
   }, [me, signal, finish]);
 
+  /**
+   * Opened from a call push (/app/dm/<them>?call=<their id>): once my inbox is
+   * listening, tell the caller so they resend the offer my closed app missed,
+   * then drop the marker so a reload doesn't ask again.
+   */
+  const answerWake = useCallback(() => {
+    if (!me || !inboxReady.current || typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    const caller = url.searchParams.get("call");
+    if (!caller || caller === me || !/^[0-9a-f-]{36}$/i.test(caller)) return;
+    url.searchParams.delete("call");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+    trace(`woken by a call push, sending ready to ${caller.slice(0, 8)}`);
+    signalOnce(caller, "ready", { from: me });
+  }, [me, signalOnce, trace]);
+
   // ── my inbox: offers, answers, ICE, hangups ──
   useEffect(() => {
     if (!me) return;
@@ -452,6 +478,13 @@ export function useCall(profile: Profile | null) {
     ch.on("broadcast", { event: "offer" }, async ({ payload }) => {
       const from = String(payload?.from ?? "");
       if (!from) return;
+      // The same caller again: they resent after our "ready" while this call was
+      // already ringing. Keep ringing with the fresh offer instead of "busy".
+      if (stateRef.current === "ringing" && peerRef.current?.id === from) {
+        const again = unseal<RTCSessionDescriptionInit>(String(payload?.sdp ?? ""));
+        if (again) offer.current = again;
+        return;
+      }
       const busy = !callSlotFree(stateRef.current);
       // Glare: both dialled at once. Deterministic winner — the higher id gives
       // up its outgoing call and answers instead, so exactly one call survives.
@@ -485,6 +518,15 @@ export function useCall(profile: Profile | null) {
       setError(null);
       setState("ringing");
       ringTimer.current = setTimeout(() => finish("Missed call."), RING_MS);
+    });
+
+    // They opened Ping from the call push and are listening now: resend the
+    // offer their closed app never heard.
+    ch.on("broadcast", { event: "ready" }, ({ payload }) => {
+      if (stateRef.current !== "calling" || !lastOffer.current) return;
+      if (String(payload?.from ?? "") !== peerRef.current?.id) return;
+      trace("recv ready, resending offer");
+      signal("offer", lastOffer.current);
     });
 
     ch.on("broadcast", { event: "answer" }, async ({ payload }) => {
@@ -530,13 +572,26 @@ export function useCall(profile: Profile | null) {
       finish(callAnswered(stateRef.current) && reason === "hangup" ? undefined : said);
     });
 
-    ch.subscribe();
+    ch.subscribe((status) => {
+      inboxReady.current = status === "SUBSCRIBED";
+      if (inboxReady.current) answerWake();
+    });
     mine.current = ch;
     return () => {
+      inboxReady.current = false;
       supabase.removeChannel(ch);
       mine.current = null;
     };
-  }, [me, signal, signalOnce, openPeer, unseal, drain, finish, cleanup, trace]);
+  }, [me, signal, signalOnce, openPeer, unseal, drain, finish, cleanup, trace, answerWake]);
+
+  // Navigating into a call link while already running (a push tapped with the
+  // app in the background) needs the same "ready".
+  const pathname = usePathname();
+  useEffect(() => {
+    // Deferred a tick: answerWake logs to the trace, which is a state update.
+    const t = setTimeout(answerWake, 0);
+    return () => clearTimeout(t);
+  }, [pathname, answerWake]);
 
   /**
    * Ring, buzz and raise a notification while a call is pending — keyed on
