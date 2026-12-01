@@ -206,7 +206,8 @@ async function fanOutNative(admin, userIds, n, ring = null) {
           data: {
             type: ring.type,
             caller: String(ring.caller),
-            from: ring.from,
+            // Not "from": FCM reserves that key and rejects the whole message.
+            name: ring.from,
             video: ring.video ? "1" : "0",
             url: n.url
           },
@@ -239,6 +240,8 @@ async function fanOutNative(admin, userIds, n, ring = null) {
     }).catch(()=>null);
     if (res?.ok) sent++;
     else if (res?.status === 404) await admin.from("device_tokens").delete().eq("token", token);
+    // A rejected message (400) looked exactly like "no devices"; say why.
+    else if (res) console.error("fcm", res.status, (await res.text().catch(()=>"")).slice(0, 300));
   }));
   return sent;
 }

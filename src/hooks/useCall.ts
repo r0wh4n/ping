@@ -125,7 +125,8 @@ export function useCall(profile: Profile | null) {
   const hasRelay = useRef(false); // a TURN server was in the ICE config for this call
   const lastOffer = useRef<Record<string, unknown> | null>(null); // my offer, resent when a woken callee says "ready"
   const inboxReady = useRef(false); // my own calls:<me> channel is subscribed
-  const autoAnswer = useRef<string | null>(null); // caller already answered on the native ringing screen
+  // A call already answered on the native ringing screen, until its ring would have timed out.
+  const autoAnswer = useRef<{ caller: string; until: number } | null>(null);
   const [debug] = useState(debugOn);
   const [tracelog, setTracelog] = useState<string[]>([]);
   useEffect(() => {
@@ -218,7 +219,17 @@ export function useCall(profile: Profile | null) {
 
   /** One-shot send to someone who is not the current peer (turning down a second caller). */
   const signalOnce = useCallback((toUser: string, event: string, payload: Record<string, unknown>) => {
-    const ch = supabase.channel(`${chanFor(toUser)}:once:${Math.random().toString(36).slice(2)}`);
+    // A broadcast only reaches listeners of the exact same topic. This used a
+    // `calls:<id>:once:<random>` topic that nobody listens on, so "busy" and
+    // "ready" were sent into the void. Use calls:<them> itself, through the
+    // call's own channel when one to them is already open.
+    const topic = chanFor(toUser);
+    const open = supabase.getChannels().find((c) => c.topic === `realtime:${topic}` || c.topic === topic);
+    if (open) {
+      open.send({ type: "broadcast", event, payload });
+      return;
+    }
+    const ch = supabase.channel(topic);
     ch.subscribe((status) => {
       if (status !== "SUBSCRIBED") return;
       ch.send({ type: "broadcast", event, payload });
@@ -476,7 +487,7 @@ export function useCall(profile: Profile | null) {
     if (!caller || caller === me || !/^[0-9a-f-]{36}$/i.test(caller)) return;
     url.searchParams.delete("call");
     // Answered on the phone's own ringing screen: pick up as soon as it rings here.
-    if (url.searchParams.get("answer") === "1") autoAnswer.current = caller;
+    if (url.searchParams.get("answer") === "1") autoAnswer.current = { caller, until: Date.now() + RING_MS };
     url.searchParams.delete("answer");
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
     trace(`woken by a call push, sending ready to ${caller.slice(0, 8)}`);
@@ -626,9 +637,11 @@ export function useCall(profile: Profile | null) {
 
   // The resent offer has arrived for a call already answered natively.
   useEffect(() => {
-    if (state !== "ringing" || !peer || autoAnswer.current !== peer.id) return;
+    if (state !== "ringing" || !peer) return;
+    const a = autoAnswer.current;
     autoAnswer.current = null;
-    void accept();
+    // Only the call that was answered: a stale mark must not pick up a later one.
+    if (a && a.caller === peer.id && Date.now() < a.until) void accept();
   }, [state, peer, accept]);
 
   // Drop the call if the tab goes away mid-conversation.
