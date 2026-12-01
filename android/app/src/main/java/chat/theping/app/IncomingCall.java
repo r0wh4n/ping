@@ -44,7 +44,7 @@ final class IncomingCall {
         ensureChannel(ctx);
 
         boolean video = "1".equals(data.get("video"));
-        String from = data.get("from");
+        String from = data.get("name"); // the caller's handle; FCM reserves "from"
         String name = "@" + (from != null ? from : "someone");
         int id = idFor(caller);
 
