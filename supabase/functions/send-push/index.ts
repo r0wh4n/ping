@@ -178,12 +178,15 @@ async function apnsSend(token, n) {
 }
 // Same notification to every app install of these people. A token FCM or APNs
 // says is unregistered (app removed, data cleared) is dropped.
-async function fanOutNative(admin, userIds, n) {
-  const { data: rows } = await admin.from("device_tokens").select("token,platform").in("user_id", userIds);
+// `ring` marks a call ("call") or its end ("call_end"): Android builds with a
+// native ringing screen (native_calls) get it as a data-only message their own
+// code turns into a ringing call; every other install gets the notification.
+async function fanOutNative(admin, userIds, n, ring = null) {
+  const { data: rows } = await admin.from("device_tokens").select("token,platform,native_calls").in("user_id", userIds);
   if (!rows?.length) return 0;
   const bearer = rows.some((r)=>r.platform !== "ios") ? await fcmBearer() : null;
   let sent = 0;
-  await Promise.all(rows.map(async ({ token, platform })=>{
+  await Promise.all(rows.map(async ({ token, platform, native_calls })=>{
     if (platform === "ios") {
       const r = await apnsSend(token, n);
       if (r === "ok") sent++;
@@ -198,7 +201,22 @@ async function fanOutNative(admin, userIds, n) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        message: {
+        message: ring && native_calls ? {
+          token,
+          data: {
+            type: ring.type,
+            caller: String(ring.caller),
+            from: ring.from,
+            video: ring.video ? "1" : "0",
+            url: n.url
+          },
+          // Data-only and high priority: delivered to the app even when it is
+          // closed, and dropped if it can't arrive while the call still rings.
+          android: {
+            priority: "HIGH",
+            ttl: "35s"
+          }
+        } : {
           token,
           notification: {
             title: n.title,
@@ -253,7 +271,7 @@ Deno.serve(async (req)=>{
       status: 200
     });
   }
-  const { recipient, sender, body, room, author, title, job, call } = payload;
+  const { recipient, sender, body, room, author, title, job, call, call_end } = payload;
   // A call is waiting. Only ring_call (SQL) sends this, after checking the two
   // are friends with no block, so the ids are trusted. Tapping it opens their
   // chat with ?call=<caller>, and the app asks the caller to resend the offer.
@@ -270,7 +288,26 @@ Deno.serve(async (req)=>{
     const { data: subs } = await admin.from("push_subscriptions").select("*").eq("user_id", call.callee);
     const [web, apps] = await Promise.all([
       fanOut(admin, subs, JSON.stringify(note)),
-      fanOutNative(admin, [call.callee], note)
+      fanOutNative(admin, [call.callee], note, { type: "call", caller: call.caller, from, video: !!call.video })
+    ]);
+    return ok(web + apps);
+  }
+  // The caller gave up before anyone answered (end_ring, SQL-checked like
+  // ring_call). Native Android stops ringing; everywhere else the "is calling"
+  // notification, which carries the same tag, becomes "Missed call".
+  if (call_end?.caller && call_end?.callee) {
+    const { data: cp } = await admin.from("profiles").select("username").eq("id", call_end.caller).maybeSingle();
+    const from = cp?.username ? String(cp.username) : "someone";
+    const note = {
+      title: `Missed call from @${from}`,
+      body: "Tap to call back",
+      url: `/app/dm/${from}`,
+      tag: `call-${call_end.caller}`
+    };
+    const { data: subs } = await admin.from("push_subscriptions").select("*").eq("user_id", call_end.callee);
+    const [web, apps] = await Promise.all([
+      fanOut(admin, subs, JSON.stringify(note)),
+      fanOutNative(admin, [call_end.callee], note, { type: "call_end", caller: call_end.caller, from, video: false })
     ]);
     return ok(web + apps);
   }

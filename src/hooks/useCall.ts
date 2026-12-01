@@ -125,6 +125,7 @@ export function useCall(profile: Profile | null) {
   const hasRelay = useRef(false); // a TURN server was in the ICE config for this call
   const lastOffer = useRef<Record<string, unknown> | null>(null); // my offer, resent when a woken callee says "ready"
   const inboxReady = useRef(false); // my own calls:<me> channel is subscribed
+  const autoAnswer = useRef<string | null>(null); // caller already answered on the native ringing screen
   const [debug] = useState(debugOn);
   const [tracelog, setTracelog] = useState<string[]>([]);
   useEffect(() => {
@@ -294,11 +295,17 @@ export function useCall(profile: Profile | null) {
     [cleanup, logCall]
   );
 
+  /** Stop their phone ringing natively, or turn "is calling" into "Missed call". */
+  const endRing = useCallback((calleeId: string) => {
+    supabase.rpc("end_ring", { p_callee: calleeId }).then(() => {}, () => {});
+  }, []);
+
   const hangup = useCallback(() => {
     const p = peerRef.current;
     if (p && me) signal("end", { from: me, reason: "hangup" });
+    if (p && stateRef.current === "calling") endRing(p.id);
     finish();
-  }, [me, signal, finish]);
+  }, [me, signal, finish, endRing]);
 
   // ── peer connection ──
   const makePc = useCallback(
@@ -404,12 +411,15 @@ export function useCall(profile: Profile | null) {
         // Set only once the offer is away: a mic/camera failure above must not
         // leave a "missed call" in their thread for a call that never rang.
         outgoing.current = true;
-        ringTimer.current = setTimeout(() => finish("No answer."), RING_MS);
+        ringTimer.current = setTimeout(() => {
+          endRing(p.id);
+          finish("No answer.");
+        }, RING_MS);
       } catch {
         finish("Couldn't access your mic or camera.");
       }
     },
-    [me, myName, getMedia, makePc, openPeer, signal, seal, finish, trace]
+    [me, myName, getMedia, makePc, openPeer, signal, seal, finish, trace, endRing]
   );
 
   // ── incoming ──
@@ -465,6 +475,9 @@ export function useCall(profile: Profile | null) {
     const caller = url.searchParams.get("call");
     if (!caller || caller === me || !/^[0-9a-f-]{36}$/i.test(caller)) return;
     url.searchParams.delete("call");
+    // Answered on the phone's own ringing screen: pick up as soon as it rings here.
+    if (url.searchParams.get("answer") === "1") autoAnswer.current = caller;
+    url.searchParams.delete("answer");
     window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
     trace(`woken by a call push, sending ready to ${caller.slice(0, 8)}`);
     signalOnce(caller, "ready", { from: me });
@@ -610,6 +623,13 @@ export function useCall(profile: Profile | null) {
       unnotify();
     };
   }, [state, peer?.username, withVideo]);
+
+  // The resent offer has arrived for a call already answered natively.
+  useEffect(() => {
+    if (state !== "ringing" || !peer || autoAnswer.current !== peer.id) return;
+    autoAnswer.current = null;
+    void accept();
+  }, [state, peer, accept]);
 
   // Drop the call if the tab goes away mid-conversation.
   useEffect(() => () => cleanup(), [cleanup]);
