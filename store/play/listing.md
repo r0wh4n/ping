@@ -52,7 +52,7 @@ Privacy policy: theping.chat/privacy
 |---|---|
 | Privacy policy | https://theping.chat/privacy |
 | Ads | No ads |
-| App access | All features need sign-in. Reviewer login: handle `pingreview`, password from your password manager (you enter it). Note: "To see a chat, open the conversation with @pingdemo." |
+| App access | All features need sign-in. Reviewer login: handle `pingtester`, password entered by you in Play Console (the old `pingreview` password is lost). Note: "To see a chat, open the conversation with @pingreview1." |
 | Target audience | 18 and over; not designed for children |
 | Content rating (IARC) | No violence, sexual content, drugs, gambling or profanity from the developer. **Users can interact and exchange content: Yes.** Shares location: No. Digital purchases: No. |
 | News app | No |
