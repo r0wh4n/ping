@@ -51,6 +51,12 @@ function seen(iso: string | null): { live: boolean; text: string } {
 const LOCKED = "🔒 This phone can't read it yet. Open the link from /ping link on this phone.";
 const shown = (v: string | null) => (v && isSealed(v) ? LOCKED : (v ?? ""));
 
+// Production shows the plain version: link your terminal's Ping and read what
+// the people in its rooms are saying. Approvals, instructions, the job list and
+// "who can give work" stay on preview builds and local dev until they're ready.
+// ponytail: build-time switch on Vercel's own env; missing means the plain page.
+const AGENT_CONTROLS = process.env.NEXT_PUBLIC_VERCEL_ENV === "preview" || process.env.NODE_ENV === "development";
+
 export default function AgentsPage() {
   const { profile, ready, signOut } = useProfile();
   const [agents, setAgents] = useState<Agent[] | null>(null);
@@ -236,7 +242,7 @@ export default function AgentsPage() {
           </p>
         )}
 
-        {pending.length > 0 && (
+        {AGENT_CONTROLS && pending.length > 0 && (
           <section className="flex flex-col gap-3">
             <p className="label">WAITING FOR YOU · {pending.length}</p>
             {pending.map((j) => {
@@ -289,32 +295,36 @@ export default function AgentsPage() {
                 </div>
               </div>
 
-              <div className="flex items-end gap-2">
-                <textarea
-                  value={drafts[a.member_id] ?? ""}
-                  onChange={(e) => setDrafts((d) => ({ ...d, [a.member_id]: e.target.value }))}
-                  placeholder={`Tell ${a.name} what to do…`}
-                  rows={2}
-                  maxLength={20000}
-                  className="min-w-0 flex-1 resize-none rounded-2xl border border-border bg-transparent px-4 py-2.5 text-[15px] leading-6 outline-none placeholder:text-[color:var(--faint)] focus:border-[color:var(--focus)]"
-                />
-                <button
-                  onClick={() => command(a)}
-                  disabled={busy === a.member_id || !(drafts[a.member_id] ?? "").trim()}
-                  className="btn shrink-0 px-4 py-2.5 text-sm disabled:opacity-40"
-                >
-                  Send
-                </button>
-              </div>
-              {!s.live && (
-                <p className="text-xs text-[color:var(--faint)]">
-                  To act on updates and instructions, keep the runner open on that laptop: run <span className="mono text-muted">/ping runner</span> in Claude Code there.
-                </p>
+              {AGENT_CONTROLS && (
+                <>
+                  <div className="flex items-end gap-2">
+                    <textarea
+                      value={drafts[a.member_id] ?? ""}
+                      onChange={(e) => setDrafts((d) => ({ ...d, [a.member_id]: e.target.value }))}
+                      placeholder={`Tell ${a.name} what to do…`}
+                      rows={2}
+                      maxLength={20000}
+                      className="min-w-0 flex-1 resize-none rounded-2xl border border-border bg-transparent px-4 py-2.5 text-[15px] leading-6 outline-none placeholder:text-[color:var(--faint)] focus:border-[color:var(--focus)]"
+                    />
+                    <button
+                      onClick={() => command(a)}
+                      disabled={busy === a.member_id || !(drafts[a.member_id] ?? "").trim()}
+                      className="btn shrink-0 px-4 py-2.5 text-sm disabled:opacity-40"
+                    >
+                      Send
+                    </button>
+                  </div>
+                  {!s.live && (
+                    <p className="text-xs text-[color:var(--faint)]">
+                      To act on updates and instructions, keep the runner open on that laptop: run <span className="mono text-muted">/ping runner</span> in Claude Code there.
+                    </p>
+                  )}
+
+                  <TrustList agent={a} />
+                </>
               )}
 
-              <TrustList agent={a} />
-
-              {mine.length > 0 && (
+              {AGENT_CONTROLS && mine.length > 0 && (
                 <div className="flex flex-col gap-2">
                   <p className="label">WORK</p>
                   {mine.map((j) => (
@@ -363,7 +373,10 @@ export default function AgentsPage() {
           <p className="label">{agents?.length ? "LINK ANOTHER AGENT" : "LINK YOUR LAPTOP AGENT"}</p>
           {!agents?.length && (
             <p className="text-sm leading-relaxed text-muted">
-              Approve your agent&apos;s work and tell it what to do, from here. In Claude Code on your laptop, run{" "}
+              {AGENT_CONTROLS
+                ? "Approve your agent\u2019s work and tell it what to do, from here."
+                : "Follow your agent\u2019s rooms and what people say in them, from here."}{" "}
+              In Claude Code on your laptop, run{" "}
               <span className="mono text-text">/ping link</span>, then open the link on this phone or paste it below.
             </p>
           )}
