@@ -2,15 +2,12 @@ import UIKit
 import Capacitor
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    // Made by UIKit from the scene's storyboard (Main, in Info.plist), whose root is
+    // MainViewController. Building another window here would replace it with a plain
+    // bridge, dropping the back swipe and the PingCalls plugin.
     var window: UIWindow?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
-        guard let windowScene = scene as? UIWindowScene else { return }
-
-        window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = CAPBridgeViewController()
-        window?.makeKeyAndVisible()
-
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
 

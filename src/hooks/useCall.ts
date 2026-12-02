@@ -8,6 +8,7 @@ import { getIdentity, encryptFor, decryptFrom } from "@/lib/crypto";
 import type { Profile } from "@/hooks/useProfile";
 import { keepsOutgoingCall, callSlotFree, callAnswered, type CallState } from "@/lib/call";
 import { playRing, startVibrate, notifyIncoming } from "@/lib/ringtone";
+import { pingCalls } from "@/lib/push";
 
 export type { CallState } from "@/lib/call";
 export type CallPeer = { id: string; username: string; pub: string | null };
@@ -291,6 +292,9 @@ export function useCall(profile: Profile | null) {
     (msg?: string) => {
       const secs = startedAtRef.current ? Math.round((Date.now() - startedAtRef.current) / 1000) : 0;
       if (outgoing.current) void logCall(connected.current ? secs : 0);
+      // An answered call is also live on the iPhone's call screen (CallKit); end it there.
+      const ended = peerRef.current;
+      if (ended) pingCalls()?.endCall({ caller: ended.id }).catch(() => {});
       cleanup();
       outgoing.current = false;
       connected.current = false;
@@ -453,6 +457,8 @@ export function useCall(profile: Profile | null) {
       // timer is about whether anyone picked up, and somebody just did.
       if (ringTimer.current) clearTimeout(ringTimer.current);
       setState("connecting");
+      // Picked up here: stop the iPhone's call screen ringing too (CallKit).
+      pingCalls()?.endCall({ caller: p.id, ringing: true }).catch(() => {});
       // ...but do not hang in "connecting" for ever if media never arrives.
       ringTimer.current = setTimeout(
         () => finish(hasRelay.current ? "Couldn't connect." : "Couldn't connect — this network needs a TURN relay."),
@@ -643,6 +649,26 @@ export function useCall(profile: Profile | null) {
     // Only the call that was answered: a stale mark must not pick up a later one.
     if (a && a.caller === peer.id && Date.now() < a.until) void accept();
   }, [state, peer, accept]);
+
+  // Hung up on the iPhone's own call screen (CallKit): hang up here too.
+  useEffect(() => {
+    const calls = pingCalls();
+    if (!calls) return;
+    let alive = true;
+    let handle: { remove: () => Promise<void> } | undefined;
+    Promise.resolve(
+      calls.addListener("callEnded", ({ caller }) => {
+        if (peerRef.current?.id === caller) hangup();
+      })
+    ).then((h) => {
+      if (alive) handle = h;
+      else void h.remove();
+    });
+    return () => {
+      alive = false;
+      void handle?.remove();
+    };
+  }, [hangup]);
 
   // Drop the call if the tab goes away mid-conversation.
   useEffect(() => () => cleanup(), [cleanup]);

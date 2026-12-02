@@ -142,8 +142,9 @@ html, body, .card {
     width: 100%;
     max-width: 1180px;
     margin: 0 auto;
-    padding-left: max(20px, env(safe-area-inset-left, 0px));
-    padding-right: max(20px, env(safe-area-inset-right, 0px));
+    /* the side safe areas are already off the page (body, below) */
+    padding-left: 20px;
+    padding-right: 20px;
   }
   .hair {
     border-top: 1px solid var(--border);
@@ -445,6 +446,18 @@ html, body, .card {
   input, select, textarea { font-size: 16px; }
 }
 .pb-safe { padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px)); }
+/* A side edge can hold the status bar (the iPhone Duo keeps it in a vertical bar
+   on the right) or a notch in landscape: every page stays clear of it. Zero
+   everywhere else. Full-screen overlays pad themselves the same way. */
+body {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+/* Chat and Work side by side on a big app screen (the open iPhone Duo):
+   each half scrolls on its own, and each keeps its own sticky bar. */
+.split { display: grid; grid-template-columns: 1fr 1fr; height: 100dvh; }
+.split > * { min-width: 0; height: 100dvh; overflow-y: auto; overscroll-behavior: contain; }
+.split > * + * { border-left: 1px solid var(--border); }
 /* viewport-fit=cover lets iOS draw the page under the status bar (the iOS app,
    and Ping on the Home Screen), so the top safe area is padded back in. The
    Chat | Work bar and the full-height chat screens pad themselves (the bar so

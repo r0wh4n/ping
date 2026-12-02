@@ -2,6 +2,7 @@ import { supabase } from "@/lib/supabase";
 
 const VAPID_PUBLIC = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? "";
 const TOKEN_KEY = "ping.pushToken";
+const VOIP_KEY = "ping.voipToken";
 
 // The app shells inject window.Capacitor before the page runs, so these checks
 // are synchronous and a browser never loads any Capacitor code.
@@ -12,6 +13,55 @@ const cap = (): Cap | undefined =>
 /** Inside the iOS or Android app rather than a browser. */
 export function inNativeApp(): boolean {
   return !!cap()?.isNativePlatform();
+}
+
+type Handle = { remove: () => Promise<void> };
+type PingCalls = {
+  voipToken(): Promise<{ token: string }>;
+  /** ringing: end only a call still ringing, not one answered on the call screen. */
+  endCall(o: { caller: string; ringing?: boolean }): Promise<void>;
+  // The global plugin proxy hands back the handle itself, not always a promise.
+  addListener(event: "voipToken", fn: (e: { token: string }) => void): Handle | Promise<Handle>;
+  addListener(event: "callEnded", fn: (e: { caller: string }) => void): Handle | Promise<Handle>;
+};
+
+/**
+ * The iPhone app's CallKit bridge (PingCallsPlugin), present only in builds
+ * that ring calls on the phone's own call screen. Android's marker plugin of
+ * the same name has no methods, so this is iOS only.
+ */
+export function pingCalls(): PingCalls | null {
+  const c = cap();
+  if (!c?.isNativePlatform() || c.getPlatform() !== "ios" || !c.isPluginAvailable("PingCalls")) return null;
+  return ((window as unknown as { Capacitor?: { Plugins?: Record<string, unknown> } }).Capacitor?.Plugins?.PingCalls ??
+    null) as PingCalls | null;
+}
+
+/**
+ * Stores this iPhone's VoIP push token, the one calls ring through. It needs no
+ * notification permission (CallKit is its own permission), so it's saved on
+ * every launch, and again whenever iOS hands out a new one.
+ */
+export async function saveVoipToken(userId: string): Promise<void> {
+  const calls = pingCalls();
+  if (!calls) return;
+  const save = async (token: string) => {
+    if (!token) return;
+    const { error } = await supabase
+      .from("device_tokens")
+      .upsert(
+        { token, user_id: userId, platform: "voip", native_calls: true, last_seen: new Date().toISOString() },
+        { onConflict: "token" }
+      );
+    if (error) return;
+    try {
+      localStorage.setItem(VOIP_KEY, token);
+    } catch {
+      /* the row is what matters */
+    }
+  };
+  await calls.addListener("voipToken", (e) => void save(e.token));
+  await save((await calls.voipToken()).token);
 }
 
 /** An iOS or Android app build that carries the push plugin. */
@@ -156,6 +206,10 @@ export async function disablePush(): Promise<void> {
       const token = localStorage.getItem(TOKEN_KEY);
       if (token) await supabase.from("device_tokens").delete().eq("token", token);
       localStorage.removeItem(TOKEN_KEY);
+      // Calls stop ringing this iPhone for the person signing out.
+      const voip = localStorage.getItem(VOIP_KEY);
+      if (voip) await supabase.from("device_tokens").delete().eq("token", voip);
+      localStorage.removeItem(VOIP_KEY);
       const { PushNotifications } = await import("@capacitor/push-notifications");
       await PushNotifications.unregister();
     } catch {
