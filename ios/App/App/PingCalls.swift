@@ -23,6 +23,7 @@ final class PingCallManager: NSObject, PKPushRegistryDelegate, CXProviderDelegat
 
     private struct Call {
         let caller: String
+        let callee: String // me, as the caller knows me
         let url: String
         var answered: Bool
     }
@@ -83,6 +84,7 @@ final class PingCallManager: NSObject, PKPushRegistryDelegate, CXProviderDelegat
     ) {
         let d = payload.dictionaryPayload
         let caller = d["caller"] as? String ?? ""
+        let callee = d["callee"] as? String ?? ""
         let name = d["name"] as? String ?? "someone"
         let url = d["url"] as? String ?? "/app"
         let video = (d["video"] as? String) == "1"
@@ -103,7 +105,7 @@ final class PingCallManager: NSObject, PKPushRegistryDelegate, CXProviderDelegat
         // Android), so the system one is ended at once rather than ringing twice.
         let foreground = UIApplication.shared.applicationState == .active
         let duplicate = calls.values.contains { $0.caller == caller && !$0.answered }
-        calls[uuid] = Call(caller: caller, url: url, answered: false)
+        calls[uuid] = Call(caller: caller, callee: callee, url: url, answered: false)
         provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
             if error != nil || duplicate || foreground { self?.calls.removeValue(forKey: uuid) }
             if error == nil && (duplicate || foreground) {
@@ -156,14 +158,47 @@ final class PingCallManager: NSObject, PKPushRegistryDelegate, CXProviderDelegat
     }
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
-        // Declined, or hung up on the system call screen. If the call was
-        // answered, the app's call is live: tell the site to hang up.
-        // ponytail: a decline doesn't reach the caller, who runs to "No answer".
-        if let call = calls.removeValue(forKey: action.callUUID), call.answered {
-            plugin?.notifyListeners("callEnded", data: ["caller": call.caller])
+        // Declined, or hung up on the system call screen. Calls this app ends
+        // itself are out of `calls` before they get here.
+        if let call = calls.removeValue(forKey: action.callUUID) {
+            if call.answered {
+                // The app's call is live: tell the site to hang up.
+                plugin?.notifyListeners("callEnded", data: ["caller": call.caller])
+            } else {
+                declined(call)
+            }
         }
         action.fulfill()
     }
+
+    /// Declined on the call screen: tell the caller, whose app otherwise rings on
+    /// to "No answer". The site's /call-declined sends them the same "end" its
+    /// own Decline does. The site may not be running, so this asks it directly.
+    private func declined(_ call: Call) {
+        guard !call.callee.isEmpty, let base = Self.serverURL,
+              let url = URL(string: "/call-declined", relativeTo: base) else { return }
+        var req = URLRequest(url: url, timeoutInterval: 8)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["caller": call.caller, "callee": call.callee])
+        // Keep a backgrounded app awake until it's sent.
+        var task = UIBackgroundTaskIdentifier.invalid
+        task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
+        URLSession.shared.dataTask(with: req) { _, _, _ in
+            DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) }
+        }.resume()
+    }
+
+    /// The site's address (server.url in capacitor.config.json). Read from the
+    /// bundle because a call can arrive before any web view exists.
+    private static let serverURL: URL? = {
+        guard let file = Bundle.main.url(forResource: "capacitor.config", withExtension: "json"),
+              let data = try? Data(contentsOf: file),
+              let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let server = config["server"] as? [String: Any],
+              let url = server["url"] as? String else { return nil }
+        return URL(string: url)
+    }()
 }
 
 /// The site's handle on the call manager: the VoIP token to store, ending the

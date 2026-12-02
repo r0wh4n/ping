@@ -215,6 +215,8 @@ async function fanOutNative(admin, userIds, n, ring = null) {
       await tally(await apnsSend(token, n, "voip", {
         type: "call",
         caller: String(ring.caller),
+        // Who is being called: Decline on the call screen tells the caller as them.
+        callee: String(ring.callee ?? ""),
         name: ring.from,
         video: ring.video ? "1" : "0",
         url: n.url
@@ -249,6 +251,7 @@ async function fanOutNative(admin, userIds, n, ring = null) {
           data: {
             type: ring.type,
             caller: String(ring.caller),
+            callee: String(ring.callee ?? ""),
             // Not "from": FCM reserves that key and rejects the whole message.
             name: ring.from,
             video: ring.video ? "1" : "0",
@@ -334,7 +337,7 @@ Deno.serve(async (req)=>{
     const { data: subs } = await admin.from("push_subscriptions").select("*").eq("user_id", call.callee);
     const [web, apps] = await Promise.all([
       fanOut(admin, subs, JSON.stringify(note)),
-      fanOutNative(admin, [call.callee], note, { type: "call", caller: call.caller, from, video: !!call.video })
+      fanOutNative(admin, [call.callee], note, { type: "call", caller: call.caller, callee: call.callee, from, video: !!call.video })
     ]);
     return ok(web + apps);
   }
