@@ -1,0 +1,195 @@
+import Foundation
+import UIKit
+import Capacitor
+import CallKit
+import PushKit
+
+/// Ping calls on the iPhone's own call screen.
+///
+/// A call arrives as a VoIP push (PushKit), which wakes the app even when it is
+/// closed. It is reported to CallKit straight away, as iOS requires for every
+/// VoIP push, so the phone rings with its own ringtone, locked or not.
+/// Answering opens the call's chat link with answer=1; the site then tells the
+/// caller it is ready and picks up when the call arrives, as on Android.
+///
+/// The media still runs in the web view, which iOS pauses in the background.
+/// So a call answered on the lock screen connects once Ping is opened (the
+/// "Ping" button on the call screen), not before.
+final class PingCallManager: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
+
+    static let shared = PingCallManager()
+    // Matches the caller's ring timeout in useCall (RING_MS).
+    private static let ringSeconds: TimeInterval = 35
+
+    private struct Call {
+        let caller: String
+        let url: String
+        var answered: Bool
+    }
+
+    private let provider: CXProvider
+    private let controller = CXCallController()
+    private var registry: PKPushRegistry?
+    private var calls: [UUID: Call] = [:]
+
+    private(set) var voipToken: String?
+    weak var plugin: PingCallsPlugin?
+    /// Loads a site path ("/app/dm/x?call=…") in the web view; nil until it exists.
+    var open: ((String) -> Void)? {
+        didSet { if let open, let path = pendingOpen { pendingOpen = nil; open(path) } }
+    }
+    private var pendingOpen: String?
+
+    private override init() {
+        let config = CXProviderConfiguration()
+        config.supportsVideo = true
+        config.maximumCallGroups = 1
+        config.maximumCallsPerCallGroup = 1
+        config.supportedHandleTypes = [.generic]
+        config.includesCallsInRecents = false
+        // No ringtoneSound: CallKit then rings with the phone's own ringtone.
+        provider = CXProvider(configuration: config)
+        super.init()
+        provider.setDelegate(self, queue: nil)
+    }
+
+    /// Called at launch: a VoIP push can only wake an app that registered.
+    func start() {
+        guard registry == nil else { return }
+        let r = PKPushRegistry(queue: .main)
+        r.delegate = self
+        r.desiredPushTypes = [.voIP]
+        registry = r
+    }
+
+    // MARK: PushKit
+
+    func pushRegistry(_ registry: PKPushRegistry, didUpdate credentials: PKPushCredentials, for type: PKPushType) {
+        guard type == .voIP else { return }
+        let token = credentials.token.map { String(format: "%02x", $0) }.joined()
+        voipToken = token
+        plugin?.notifyListeners("voipToken", data: ["token": token])
+    }
+
+    func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
+        if type == .voIP { voipToken = nil }
+    }
+
+    func pushRegistry(
+        _ registry: PKPushRegistry,
+        didReceiveIncomingPushWith payload: PKPushPayload,
+        for type: PKPushType,
+        completion: @escaping () -> Void
+    ) {
+        let d = payload.dictionaryPayload
+        let caller = d["caller"] as? String ?? ""
+        let name = d["name"] as? String ?? "someone"
+        let url = d["url"] as? String ?? "/app"
+        let video = (d["video"] as? String) == "1"
+
+        // iOS ends an app that receives a VoIP push without reporting a call,
+        // so every one is reported, even a duplicate for a call already ringing.
+        let uuid = UUID()
+        let update = CXCallUpdate()
+        update.remoteHandle = CXHandle(type: .generic, value: "@" + name)
+        update.localizedCallerName = "@" + name
+        update.hasVideo = video
+        update.supportsHolding = false
+        update.supportsGrouping = false
+        update.supportsUngrouping = false
+        update.supportsDTMF = false
+
+        // With Ping open, the app's own call screen is already ringing (as on
+        // Android), so the system one is ended at once rather than ringing twice.
+        let foreground = UIApplication.shared.applicationState == .active
+        let duplicate = calls.values.contains { $0.caller == caller && !$0.answered }
+        calls[uuid] = Call(caller: caller, url: url, answered: false)
+        provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+            if error != nil || duplicate || foreground { self?.calls.removeValue(forKey: uuid) }
+            if error == nil && (duplicate || foreground) {
+                self?.provider.reportCall(with: uuid, endedAt: nil, reason: .answeredElsewhere)
+            }
+            completion()
+        }
+
+        // Stop ringing when the caller would have given up.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.ringSeconds) { [weak self] in
+            guard let self, let call = self.calls[uuid], !call.answered else { return }
+            self.calls.removeValue(forKey: uuid)
+            self.provider.reportCall(with: uuid, endedAt: nil, reason: .unanswered)
+        }
+    }
+
+    // MARK: Ending
+
+    /// The caller gave up before anyone answered (a background push).
+    func callerGaveUp(_ caller: String) {
+        for (uuid, call) in calls where call.caller == caller && !call.answered {
+            calls.removeValue(forKey: uuid)
+            provider.reportCall(with: uuid, endedAt: nil, reason: .remoteEnded)
+        }
+    }
+
+    /// The call ended in the app: end it on the system call screen too.
+    /// ringingOnly: it was picked up in the app, so only stop it ringing.
+    func endCall(_ caller: String, ringingOnly: Bool = false) {
+        for (uuid, call) in calls where (call.caller == caller || caller.isEmpty) && !(ringingOnly && call.answered) {
+            calls.removeValue(forKey: uuid)
+            controller.request(CXTransaction(action: CXEndCallAction(call: uuid))) { _ in }
+        }
+    }
+
+    // MARK: CallKit
+
+    func providerDidReset(_ provider: CXProvider) {
+        calls.removeAll()
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
+        if var call = calls[action.callUUID] {
+            call.answered = true
+            calls[action.callUUID] = call
+            let path = call.url + (call.url.contains("?") ? "&" : "?") + "answer=1"
+            if let open { open(path) } else { pendingOpen = path }
+        }
+        action.fulfill()
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+        // Declined, or hung up on the system call screen. If the call was
+        // answered, the app's call is live: tell the site to hang up.
+        // ponytail: a decline doesn't reach the caller, who runs to "No answer".
+        if let call = calls.removeValue(forKey: action.callUUID), call.answered {
+            plugin?.notifyListeners("callEnded", data: ["caller": call.caller])
+        }
+        action.fulfill()
+    }
+}
+
+/// The site's handle on the call manager: the VoIP token to store, ending the
+/// system call when the app's call ends, and "callEnded" when it's hung up there.
+/// Its presence also tells the site this build rings natively (isPluginAvailable).
+@objc(PingCallsPlugin)
+public class PingCallsPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "PingCallsPlugin"
+    public let jsName = "PingCalls"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "voipToken", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "endCall", returnType: CAPPluginReturnPromise)
+    ]
+
+    override public func load() {
+        PingCallManager.shared.plugin = self
+    }
+
+    @objc func voipToken(_ call: CAPPluginCall) {
+        call.resolve(["token": PingCallManager.shared.voipToken ?? ""])
+    }
+
+    @objc func endCall(_ call: CAPPluginCall) {
+        let caller = call.getString("caller") ?? ""
+        let ringing = call.getBool("ringing") ?? false
+        DispatchQueue.main.async { PingCallManager.shared.endCall(caller, ringingOnly: ringing) }
+        call.resolve()
+    }
+}

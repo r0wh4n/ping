@@ -6,6 +6,18 @@ import Capacitor
 class MainViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         webView?.allowsBackForwardNavigationGestures = true
+        bridge?.registerPluginInstance(PingCallsPlugin())
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad() // starts loading the start page
+        // Set only now, so a call answered before the app was open replaces the
+        // start page instead of being replaced by it.
+        PingCallManager.shared.open = { [weak self] path in
+            guard let self, let base = self.bridge?.config.serverURL,
+                  let url = URL(string: path, relativeTo: base) else { return }
+            self.webView?.load(URLRequest(url: url))
+        }
     }
 }
 
@@ -15,8 +27,20 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        // A VoIP push (an incoming call) can only wake an app that registered at launch.
+        PingCallManager.shared.start()
         return true
+    }
+
+    // The caller gave up before anyone answered: a silent push stops the ringing.
+    // (VoIP pushes can't do this; iOS requires each one to report a new call.)
+    func application(_ application: UIApplication,
+                     didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        if userInfo["type"] as? String == "call_end", let caller = userInfo["caller"] as? String {
+            PingCallManager.shared.callerGaveUp(caller)
+        }
+        completionHandler(.noData)
     }
 
     func applicationWillResignActive(_ application: UIApplication) {

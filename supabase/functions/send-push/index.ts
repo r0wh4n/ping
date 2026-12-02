@@ -134,11 +134,22 @@ async function apnsBearer() {
 // "ok", "gone" (drop the token) or "fail". App Store and TestFlight installs
 // hold production tokens; a build run from Xcode holds a sandbox one, which
 // production answers with BadDeviceToken, so that gets one try on the sandbox.
-async function apnsSend(token, n) {
+// kind: "alert" is a visible notification; "voip" is an incoming call for
+// CallKit (a VoIP token; the app must report a call for each one); "background"
+// is a silent nudge (here: the caller gave up, stop ringing). `data` rides along.
+async function apnsSend(token, n, kind = "alert", data = null) {
   if (!/^[0-9a-f]{64,200}$/i.test(token)) return "gone";
   const bearer = await apnsBearer();
   if (!bearer) return "fail";
-  const body = JSON.stringify({
+  const body = JSON.stringify(kind === "voip" ? {
+    aps: {},
+    ...data
+  } : kind === "background" ? {
+    aps: {
+      "content-available": 1
+    },
+    ...data
+  } : {
     aps: {
       alert: {
         title: n.title,
@@ -159,10 +170,15 @@ async function apnsSend(token, n) {
       method: "POST",
       headers: {
         authorization: `bearer ${bearer}`,
-        "apns-topic": "chat.theping.app",
-        "apns-push-type": "alert",
-        "apns-priority": "10",
-        ...n.tag ? {
+        "apns-topic": kind === "voip" ? "chat.theping.app.voip" : "chat.theping.app",
+        "apns-push-type": kind,
+        // Silent pushes must be low priority; a call that can't arrive while
+        // it still rings is better dropped than delivered late.
+        "apns-priority": kind === "background" ? "5" : "10",
+        ...kind === "voip" ? {
+          "apns-expiration": String(Math.floor(Date.now() / 1000) + 35)
+        } : {},
+        ...kind === "alert" && n.tag ? {
           "apns-collapse-id": n.tag
         } : {}
       },
@@ -182,11 +198,38 @@ async function apnsSend(token, n) {
 // native ringing screen (native_calls) get it as a data-only message their own
 // code turns into a ringing call; every other install gets the notification.
 async function fanOutNative(admin, userIds, n, ring = null) {
-  const { data: rows } = await admin.from("device_tokens").select("token,platform,native_calls").in("user_id", userIds);
+  const { data: rows } = await admin.from("device_tokens").select("token,platform,native_calls,user_id").in("user_id", userIds);
   if (!rows?.length) return 0;
-  const bearer = rows.some((r)=>r.platform !== "ios") ? await fcmBearer() : null;
+  const bearer = rows.some((r)=>r.platform === "android") ? await fcmBearer() : null;
+  // People whose iPhone rings calls on its own call screen (it registered a VoIP token).
+  const callKit = new Set(rows.filter((r)=>r.platform === "voip").map((r)=>r.user_id));
   let sent = 0;
-  await Promise.all(rows.map(async ({ token, platform, native_calls })=>{
+  const tally = async (r, token)=>{
+    if (r === "ok") sent++;
+    else if (r === "gone") await admin.from("device_tokens").delete().eq("token", token);
+  };
+  await Promise.all(rows.map(async ({ token, platform, native_calls, user_id })=>{
+    if (platform === "voip") {
+      // Incoming calls only: iOS ends an app that gets a VoIP push without a call to report.
+      if (ring?.type !== "call") return;
+      await tally(await apnsSend(token, n, "voip", {
+        type: "call",
+        caller: String(ring.caller),
+        name: ring.from,
+        video: ring.video ? "1" : "0",
+        url: n.url
+      }), token);
+      return;
+    }
+    if (platform === "ios" && ring && callKit.has(user_id)) {
+      // This iPhone rings on its call screen instead of showing "is calling";
+      // when the caller gives up, a silent push stops that ringing.
+      if (ring.type === "call_end") await tally(await apnsSend(token, n, "background", {
+        type: "call_end",
+        caller: String(ring.caller)
+      }), token);
+      return;
+    }
     if (platform === "ios") {
       const r = await apnsSend(token, n);
       if (r === "ok") sent++;
