@@ -108,7 +108,7 @@ export function CallProvider({ profile, children }: { profile: Profile | null; c
     <Ctx.Provider value={{ start: call.start, busy: open }}>
       {children}
       {open && (
-        <div className="fixed inset-0 z-[60] flex flex-col items-center justify-between bg-black/95 px-6 py-12 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[60] flex flex-col items-center justify-between bg-black/95 py-12 pl-[max(1.5rem,env(safe-area-inset-left))] pr-[max(1.5rem,env(safe-area-inset-right))] backdrop-blur-sm">
           <Audio stream={remoteStream} />
 
           <div className="flex flex-col items-center gap-2 text-center">

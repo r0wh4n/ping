@@ -656,14 +656,14 @@ export function useCall(profile: Profile | null) {
     if (!calls) return;
     let alive = true;
     let handle: { remove: () => Promise<void> } | undefined;
-    calls
-      .addListener("callEnded", ({ caller }) => {
+    Promise.resolve(
+      calls.addListener("callEnded", ({ caller }) => {
         if (peerRef.current?.id === caller) hangup();
       })
-      .then((h) => {
-        if (alive) handle = h;
-        else void h.remove();
-      });
+    ).then((h) => {
+      if (alive) handle = h;
+      else void h.remove();
+    });
     return () => {
       alive = false;
       void handle?.remove();

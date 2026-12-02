@@ -20,8 +20,9 @@ type PingCalls = {
   voipToken(): Promise<{ token: string }>;
   /** ringing: end only a call still ringing, not one answered on the call screen. */
   endCall(o: { caller: string; ringing?: boolean }): Promise<void>;
-  addListener(event: "voipToken", fn: (e: { token: string }) => void): Promise<Handle>;
-  addListener(event: "callEnded", fn: (e: { caller: string }) => void): Promise<Handle>;
+  // The global plugin proxy hands back the handle itself, not always a promise.
+  addListener(event: "voipToken", fn: (e: { token: string }) => void): Handle | Promise<Handle>;
+  addListener(event: "callEnded", fn: (e: { caller: string }) => void): Handle | Promise<Handle>;
 };
 
 /**
