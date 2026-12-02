@@ -12,7 +12,12 @@ import android.provider.Settings;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.Person;
+import com.getcapacitor.CapConfig;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import org.json.JSONObject;
 
 /**
  * A Ping call ringing like a phone call: a call-style notification on the
@@ -25,6 +30,8 @@ final class IncomingCall {
     static final String CHANNEL = "calls";
     static final String EXTRA_URL = "ping_url";
     static final String EXTRA_NOTIFICATION = "ping_notification";
+    static final String EXTRA_CALLER = "ping_caller";
+    static final String EXTRA_CALLEE = "ping_callee";
     static final String ACTION_DECLINE = "chat.theping.app.DECLINE_CALL";
     // Matches the caller's ring timeout in useCall (RING_MS).
     static final long RING_MS = 35_000;
@@ -46,14 +53,19 @@ final class IncomingCall {
         boolean video = "1".equals(data.get("video"));
         String from = data.get("name"); // the caller's handle; FCM reserves "from"
         String name = "@" + (from != null ? from : "someone");
+        String callee = data.get("callee"); // me: Decline tells the caller as this id
         int id = idFor(caller);
 
         PendingIntent answer = PendingIntent.getActivity(ctx, id, open(ctx, withAnswer(url), id), FLAGS);
-        PendingIntent screen = PendingIntent.getActivity(ctx, id + 1, IncomingCallActivity.intent(ctx, name, video, url, id), FLAGS);
+        PendingIntent screen = PendingIntent.getActivity(ctx, id + 1, IncomingCallActivity.intent(ctx, name, video, url, id, caller, callee), FLAGS);
         PendingIntent decline = PendingIntent.getBroadcast(
             ctx,
             id + 2,
-            new Intent(ctx, CallActionReceiver.class).setAction(ACTION_DECLINE).putExtra(EXTRA_NOTIFICATION, id),
+            new Intent(ctx, CallActionReceiver.class)
+                .setAction(ACTION_DECLINE)
+                .putExtra(EXTRA_NOTIFICATION, id)
+                .putExtra(EXTRA_CALLER, caller)
+                .putExtra(EXTRA_CALLEE, callee),
             FLAGS
         );
 
@@ -87,6 +99,33 @@ final class IncomingCall {
 
     static void cancel(Context ctx, int id) {
         if (id != 0) NotificationManagerCompat.from(ctx).cancel(id);
+    }
+
+    /**
+     * Declined here: tell the caller, whose app otherwise rings on to "No answer".
+     * The site's /call-declined sends them the same "end" its own Decline does.
+     * Blocking network call; run it off the main thread.
+     */
+    static void declined(Context ctx, String caller, String callee) {
+        if (caller == null || callee == null || callee.isEmpty()) return; // a push from before callee was sent
+        String base = CapConfig.loadDefault(ctx).getServerUrl();
+        if (base == null) return;
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(base + "/call-declined").openConnection();
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            String body = new JSONObject().put("caller", caller).put("callee", callee).toString();
+            c.getOutputStream().write(body.getBytes(StandardCharsets.UTF_8));
+            c.getResponseCode();
+        } catch (Exception offline) {
+            // Their side still stops at "No answer" when the ring runs out.
+        } finally {
+            if (c != null) c.disconnect();
+        }
     }
 
     /** Opens the app on a call link (the caller's chat, ?call=<caller>). */

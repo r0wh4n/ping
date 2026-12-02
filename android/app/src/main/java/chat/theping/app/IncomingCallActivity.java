@@ -29,13 +29,15 @@ public class IncomingCallActivity extends Activity {
     private static final String EXTRA_VIDEO = "ping_video";
     private static WeakReference<IncomingCallActivity> showing = new WeakReference<>(null);
 
-    static Intent intent(Context ctx, String name, boolean video, String url, int id) {
+    static Intent intent(Context ctx, String name, boolean video, String url, int id, String caller, String callee) {
         return new Intent(ctx, IncomingCallActivity.class)
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_USER_ACTION)
             .putExtra(EXTRA_NAME, name)
             .putExtra(EXTRA_VIDEO, video)
             .putExtra(IncomingCall.EXTRA_URL, url)
-            .putExtra(IncomingCall.EXTRA_NOTIFICATION, id);
+            .putExtra(IncomingCall.EXTRA_NOTIFICATION, id)
+            .putExtra(IncomingCall.EXTRA_CALLER, caller)
+            .putExtra(IncomingCall.EXTRA_CALLEE, callee);
     }
 
     /** The caller gave up or Decline was tapped in the notification. */
@@ -60,6 +62,8 @@ public class IncomingCallActivity extends Activity {
         int id = in.getIntExtra(IncomingCall.EXTRA_NOTIFICATION, 0);
         String name = in.getStringExtra(EXTRA_NAME);
         boolean video = in.getBooleanExtra(EXTRA_VIDEO, false);
+        String caller = in.getStringExtra(IncomingCall.EXTRA_CALLER);
+        String callee = in.getStringExtra(IncomingCall.EXTRA_CALLEE);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -89,6 +93,8 @@ public class IncomingCallActivity extends Activity {
 
         decline.setOnClickListener(v -> {
             IncomingCall.cancel(this, id);
+            Context app = getApplicationContext();
+            new Thread(() -> IncomingCall.declined(app, caller, callee)).start();
             finish();
         });
         answer.setOnClickListener(v -> {
