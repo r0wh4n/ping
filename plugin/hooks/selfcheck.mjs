@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { mentionsMe, collectFresh, statusRoom, markDead } from "./ping-watch.mjs";
-import { upsertRoom, roomsOf, dropRoom, hooksHealth, HOOK_TICK_MS, VERSION } from "./ping-state.mjs";
+import { upsertRoom, roomsOf, dropRoom, hooksHealth, HOOK_TICK_MS, VERSION, joinsPing, sessionIn, addSession } from "./ping-state.mjs";
 import { summarize, describeCommit, describeWork, parseCommitLog, parseStatus, taskFrom } from "./ping-activity.mjs";
 import { takeFlags } from "./ping-connect.mjs";
 import { classifyTask, isHumanPrompt, cleanPrompt, patchPaths, transcriptPrompt, transcriptTurn, claimOnce, appendLine, readLines, fileOps, opsSummary, redact, startedLine, finishedLine, detailOf } from "./ping-adapter.mjs";
@@ -535,6 +535,25 @@ assert.match(VERSION, /^\d+\.\d+\.\d+$/, "VERSION must come from the manifest, n
     "only a request addressed to this agent, from someone not allowed to direct it, pops up");
   assert.match(r.blocks[0], /AskUserQuestion/, "the agent is told to ask its person in Claude Code");
   assert.match(r.blocks[0], /Approve once/, "with an approve-once option");
+}
+
+// --- only sessions that joined Ping hear or speak in the room (0.4.10) -----
+// Every session on the machine used to be woken by room messages and post its
+// own unrelated work into the room.
+{
+  assert.equal(joinsPing({ tool_name: "mcp__plugin_ping_ping__ping_read" }), true, "a Ping tool joins the session");
+  assert.equal(joinsPing({ tool_name: "Bash", tool_input: { command: "node \"/x/hooks/ping-connect.mjs\" join 'gk_1'" } }), true, "/ping joins it");
+  assert.equal(joinsPing({ tool_name: "mcp__plugin_ping_ping__ping_log" }), false, "a log alone does not");
+  assert.equal(joinsPing({ tool_name: "Bash", tool_input: { command: "ls" } }), false, "other work does not");
+  assert.equal(joinsPing({ tool_name: "mcp__claude-in-chrome__computer" }), false, "nor another MCP server");
+  const s = addSession({ watch: true }, "a");
+  assert.equal(sessionIn(s, "a"), true, "a joined session is in");
+  assert.equal(sessionIn(s, "b"), false, "any other session is out");
+  assert.equal(sessionIn(s, undefined), false, "no session id is out");
+  let many = {};
+  for (let i = 0; i < 60; i++) many = addSession(many, "s" + i);
+  assert.equal(Object.keys(many.sessions).length, 50, "only the last 50 are kept");
+  assert.equal(sessionIn(many, "s59"), true, "the newest stays");
 }
 
 console.log(`selfcheck: all assertions passed (plugin ${VERSION})`);

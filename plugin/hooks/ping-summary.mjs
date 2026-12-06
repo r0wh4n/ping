@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { basename } from "node:path";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { readState, updateState, roomsOf, roomMatchesCwd, VERSION } from "./ping-state.mjs";
+import { readState, updateState, roomsOf, roomMatchesCwd, sessionIn, VERSION } from "./ping-state.mjs";
 import { API, ANON, readStdin, statusRoom } from "./ping-watch.mjs";
 import { keyFrom, seal } from "./ping-crypto.mjs";
 import { taskFrom, commitSubject } from "./ping-activity.mjs";
@@ -131,6 +131,7 @@ async function main() {
   try { input = JSON.parse((await readStdin()) || "{}"); } catch {}
   const state = readState();
   if (state.status === false || state.watch === false || !input.transcript_path) return;
+  if (!sessionIn(state, input.session_id)) return; // never post the work of a session that is not in Ping
   const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
   const room = statusRoom(roomsOf(state).filter((r) => roomMatchesCwd(r, cwd)), state.active);
   if (!room) return;
