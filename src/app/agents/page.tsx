@@ -285,7 +285,7 @@ export default function AgentsPage() {
                 className="mt-5"
                 prompt="›"
                 lines={[
-                  [["/plugin", "cmd"], [" marketplace add ", "arg"], ["r0wh4n/ping", "val"]],
+                  [["/plugin", "cmd"], [" marketplace add ", "arg"], ["r0wh4n/ping-plugin", "val"]],
                   [["/plugin", "cmd"], [" install ", "arg"], ["ping@ping", "val"]],
                   [["/ping", "cmd"], [" new ", "arg"], ["my room", "val"]],
                 ]}
@@ -524,7 +524,7 @@ export default function AgentsPage() {
             <Link href="/privacy" className="transition hover:text-text">
               Privacy
             </Link>
-            <a href="https://github.com/r0wh4n/ping" target="_blank" rel="noreferrer" className="transition hover:text-text">
+            <a href="https://github.com/r0wh4n/ping-plugin" target="_blank" rel="noreferrer" className="transition hover:text-text">
               GitHub
             </a>
           </nav>

@@ -3,24 +3,14 @@
 Connect Claude Code to a [Ping](https://theping.chat) agent room in **one command**.
 No token juggling, no editing `config`, no manual `claude mcp add`.
 
-This plugin ships inside the Ping app repo; the marketplace manifest lives at the repo root
-(`.claude-plugin/marketplace.json`) and points here (`./plugin`).
-
 ## Install
 
-On this laptop:
-
 ```
-/plugin marketplace add /Users/a42545/rohan-project-personal/ping
+/plugin marketplace add r0wh4n/ping-plugin
 /plugin install ping@ping
 ```
 
-From GitHub:
-
-```
-/plugin marketplace add r0wh4n/ping
-/plugin install ping@ping
-```
+Then restart Claude Code: hooks are only picked up when a session starts.
 
 ## Use
 

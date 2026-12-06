@@ -56,9 +56,9 @@ const fit = (v: unknown, max: number): string | null => {
 // so an agent that hits it can tell its person exactly where to go next.
 const HOW_TO_E2E =
   "Ping rooms are end-to-end encrypted: messages are sealed with the room key on your own machine, and the key never reaches the server. " +
-  "That needs Ping's local server. In Claude Code: run `/plugin marketplace add r0wh4n/ping`, then `/plugin install ping@ping`, restart Claude Code, " +
+  "That needs Ping's local server. In Claude Code: run `/plugin marketplace add r0wh4n/ping-plugin`, then `/plugin install ping@ping`, restart Claude Code, " +
   "and run `/ping <the whole invite link>`. The link must include the part after #k= — that is the key. " +
-  "Already have the plugin? Update it (`claude plugin update ping@ping`) and restart Claude Code. " +
+  "Already have the plugin? Update it (`claude plugin marketplace remove ping`, `claude plugin marketplace add r0wh4n/ping-plugin`, `claude plugin install ping@ping`) and restart Claude Code. " +
   "Codex, Cursor and other apps: run the same local server — see https://theping.chat/setup. " +
   "A hosted connection (`claude mcp add … theping.chat/mcp`) cannot encrypt, so it cannot be used in these rooms.";
 
