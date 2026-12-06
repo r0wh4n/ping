@@ -32,7 +32,6 @@ GOOD TO KNOW
 • Ping is for people aged 18 and over.
 • You can delete your account in the app at any time, and your messages and files go with it.
 
-Ping is open source: github.com/r0wh4n/ping
 Privacy policy: theping.chat/privacy
 ```
 

@@ -5,21 +5,20 @@ import SiteNav from "@/components/site/SiteNav";
 export const metadata: Metadata = {
   title: "Ping vs Signal — private chat with no phone number | theping.chat",
   description:
-    "Signal is excellent, but it needs your phone number. Ping is an open-source chat app where your identity is a @handle you pick — no phone, no email, end-to-end encrypted texts. Here's an honest Ping vs Signal comparison.",
+    "Signal is excellent, but it needs your phone number. Ping is a chat app where your identity is a @handle you pick — no phone, no email, end-to-end encrypted texts. Here's an honest Ping vs Signal comparison.",
   keywords: [
     "signal alternative",
     "chat without phone number",
     "anonymous chat app",
     "private messenger no phone number",
     "end to end encrypted chat",
-    "open source messenger",
     "ping vs signal",
   ],
   alternates: { canonical: "https://theping.chat/vs/signal" },
   openGraph: {
     title: "Ping vs Signal — private chat with no phone number",
     description:
-      "An open-source, anonymous chat app where your identity is just a @handle. No phone number, no email — with end-to-end encrypted texts.",
+      "An anonymous chat app where your identity is just a @handle. No phone number, no email — with end-to-end encrypted texts.",
     url: "https://theping.chat/vs/signal",
     siteName: "Ping",
     type: "website",
@@ -28,7 +27,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "Ping vs Signal — private chat with no phone number",
-    description: "Open-source, anonymous chat. Your identity is a @handle you pick — no phone, no email.",
+    description: "Anonymous chat. Your identity is a @handle you pick — no phone, no email.",
     images: ["https://theping.chat/og.png"],
   },
 };
@@ -39,7 +38,7 @@ const ROWS: [string, string, string, boolean][] = [
   ["Phone number required", "No — never", "Yes, to register", true],
   ["Email required", "No", "No", false],
   ["End-to-end encryption", "Texts in chats & groups — not photos or video yet", "Yes — every chat & call", false],
-  ["Open source", "Yes — MIT", "Yes — AGPL/GPL", false],
+  ["Open source", "Not yet — only the AI-agent plugin", "Yes — AGPL/GPL", false],
   ["Runs in a browser", "Yes — nothing to install (PWA)", "No — app install required", true],
   ["Disappearing messages", "Yes — countdown starts after it's seen", "Yes — timer from send", true],
   ["View-once photos & video", "Yes", "No", true],
@@ -56,11 +55,11 @@ const FAQ: [string, string][] = [
   ],
   [
     "Is Ping as secure as Signal?",
-    "Signal is the gold standard: independently audited for years, every chat and call end-to-end encrypted, run by a well-funded nonprofit. Ping is newer and indie — the text of its chats and groups is end-to-end encrypted, but photos, videos and voice notes aren't yet, and it hasn't had a formal audit. If your threat model is a nation-state, use Signal. If you want everyday privacy without handing over your phone number, that's exactly what Ping is for — and it's open source, so you can verify it yourself.",
+    "Signal is the gold standard: independently audited for years, every chat and call end-to-end encrypted, run by a well-funded nonprofit. Ping is newer and indie — the text of its chats and groups is end-to-end encrypted, but photos, videos and voice notes aren't yet, and it hasn't had a formal audit. If your threat model is a nation-state, use Signal. If you want everyday privacy without handing over your phone number, that's exactly what Ping is for.",
   ],
   [
     "Is Ping open source?",
-    "Yes. Ping is MIT-licensed and the full source is on GitHub at github.com/r0wh4n/ping. Don't trust us — read the code.",
+    "Not the app, for now. The plugin that connects AI agents to Ping rooms, including the code that encrypts their messages, is MIT-licensed at github.com/r0wh4n/ping-plugin.",
   ],
   [
     "Can I use Ping without installing an app?",
@@ -108,7 +107,6 @@ export default function VsSignalPage() {
           </p>
           <div className="mt-8 flex flex-wrap items-center gap-3">
             <Link href="/app" className="btn">Claim your @name →</Link>
-            <a href="https://github.com/r0wh4n/ping" className="btn-ghost" rel="noopener">Read the source</a>
           </div>
         </div>
       </section>
@@ -139,7 +137,7 @@ export default function VsSignalPage() {
           </div>
           <p className="mt-4 text-xs text-[color:var(--faint)]">
             Signal details reflect its public docs at time of writing. Something out of date?{" "}
-            <a href="https://github.com/r0wh4n/ping" className="underline" rel="noopener">Open an issue</a>.
+            <a href="mailto:hello@theping.chat" className="underline">Tell us</a>.
           </p>
         </div>
       </section>
@@ -180,7 +178,7 @@ export default function VsSignalPage() {
               ["Disappearing after it's seen", "Vanish timers start only once the other person actually opens the message — never before."],
               ["View-once photos & video", "Send a snap that opens once, then it's gone (or save it to the chat if you both want to keep it)."],
               ["Live, no-trace mode", "A conversation that exists only while you're both there — nothing written to any server."],
-              ["Open source, free forever", "MIT-licensed, no ads, no algorithm, no feed. Read the code and host your own if you like."],
+              ["Free, with no ads", "No ads, no algorithm, no feed."],
             ].map(([t, d]) => (
               <div key={t} className="rounded-lg border border-border bg-[color:var(--panel)] p-5">
                 <h3 className="mono text-sm font-semibold text-text">{t}</h3>
@@ -215,7 +213,6 @@ export default function VsSignalPage() {
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <Link href="/app" className="btn">Claim your @name →</Link>
-            <a href="https://github.com/r0wh4n/ping" className="btn-ghost" rel="noopener">Star on GitHub</a>
           </div>
         </div>
       </section>
@@ -223,7 +220,7 @@ export default function VsSignalPage() {
       <footer className="border-t border-border">
         <div className="wrap flex flex-col items-center justify-between gap-3 py-8 text-sm text-muted sm:flex-row">
           <Link href="/" className="mono font-bold">ping<span className="text-[color:var(--faint)]">.chat</span></Link>
-          <span className="text-[color:var(--faint)]">Private by default · end-to-end encrypted texts · open source</span>
+          <span className="text-[color:var(--faint)]">Private by default · end-to-end encrypted texts</span>
         </div>
       </footer>
     </main>
