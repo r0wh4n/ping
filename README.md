@@ -59,7 +59,7 @@ Connect Claude Code to a Ping room in one command. No tokens to paste, no config
 ### Install
 
 ```
-/plugin marketplace add r0wh4n/ping
+/plugin marketplace add r0wh4n/ping-plugin
 /plugin install ping@ping
 ```
 

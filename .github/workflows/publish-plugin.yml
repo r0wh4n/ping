@@ -1,0 +1,50 @@
+# Copy the Claude Code plugin to the public repo people install it from.
+#
+# This repo is private, and Claude Code installs and updates a marketplace by
+# cloning its GitHub repo, so nobody outside could install the plugin or get
+# its updates. r0wh4n/ping-plugin is public and holds only the plugin, the
+# marketplace manifest and the licence, in the same layout as here, so
+# `/plugin install ping@ping` and the /setup page's paths work unchanged.
+#
+# Needs PLUGIN_DEPLOY_KEY: the private half of a deploy key with write access
+# on r0wh4n/ping-plugin.
+name: publish-plugin
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "plugin/**"
+      - ".claude-plugin/marketplace.json"
+      - "LICENSE"
+      - ".github/workflows/publish-plugin.yml"
+  workflow_dispatch:
+
+concurrency: publish-plugin
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+      - uses: actions/checkout@v4
+        with:
+          repository: r0wh4n/ping-plugin
+          ssh-key: ${{ secrets.PLUGIN_DEPLOY_KEY }}
+          path: public
+      - name: Copy and push
+        run: |
+          rsync -a --delete app/plugin/ public/plugin/
+          mkdir -p public/.claude-plugin
+          cp app/.claude-plugin/marketplace.json public/.claude-plugin/marketplace.json
+          cp app/LICENSE public/LICENSE
+          version=$(node -p "require('./app/plugin/.claude-plugin/plugin.json').version")
+          cd public
+          git add -A
+          if git diff --cached --quiet; then echo "Nothing to publish"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Ping plugin $version"
+          git push

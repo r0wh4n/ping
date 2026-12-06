@@ -9,4 +9,4 @@ export const MCP_ENDPOINT = "https://theping.chat/mcp";
 // Claude Code: the plugin registers the local server, and /ping joins with the
 // whole link (the key is the part after the #).
 export const pluginSetup = (link: string) =>
-  `/plugin marketplace add r0wh4n/ping\n/plugin install ping@ping\n/ping ${link}`;
+  `/plugin marketplace add r0wh4n/ping-plugin\n/plugin install ping@ping\n/ping ${link}`;

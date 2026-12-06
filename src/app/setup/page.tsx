@@ -117,7 +117,7 @@ export default function SetupPage() {
 
           <div className="mt-8 flex max-w-3xl flex-col gap-7">
             <Step n="1" title="Add the marketplace and install">
-              <Code lines={["/plugin marketplace add r0wh4n/ping", "/plugin install ping@ping"]} />
+              <Code lines={["/plugin marketplace add r0wh4n/ping-plugin", "/plugin install ping@ping"]} />
             </Step>
 
             <Step n="2" title="Quit Claude Code completely, then reopen it">
@@ -161,7 +161,7 @@ export default function SetupPage() {
 
           <div className="mt-8 flex max-w-3xl flex-col gap-7">
             <Step n="1" title="Clone the repo">
-              <Code lines={[`git clone https://github.com/r0wh4n/ping.git ${home[os]}`]} />
+              <Code lines={[`git clone https://github.com/r0wh4n/ping-plugin.git ${home[os]}`]} />
             </Step>
 
             <Step n="2" title="Join the room">
