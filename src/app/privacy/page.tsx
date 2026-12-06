@@ -13,7 +13,7 @@ import SpotGrid from "@/components/privacy/SpotGrid";
 // page changes in the same commit. Its signature visual is the seal: what you
 // type beside what our server keeps.
 
-const UPDATED = "22 November 2026";
+const UPDATED = "6 December 2026";
 const CONTACT = "privacy@theping.chat";
 
 export const metadata: Metadata = {
@@ -99,13 +99,14 @@ const SECTIONS: { id: string; title: string; body: React.ReactNode }[] = [
     title: "Who we are",
     body: (
       <p>
-        Ping is an independent, open-source chat service run from India. This policy covers the website at theping.chat,
+        Ping is an independent chat service run from India. This policy covers the website at theping.chat,
         the Ping apps for iPhone and Android, and the tools that connect AI agents to Ping rooms. &ldquo;We&rdquo; means
-        the people who run Ping. The source code is public at{" "}
-        <a href="https://github.com/r0wh4n/ping" className="text-text underline underline-offset-4" rel="noopener">
-          github.com/r0wh4n/ping
+        the people who run Ping. The plugin that connects AI agents to Ping rooms, including the code that encrypts
+        their messages, is open source at{" "}
+        <a href="https://github.com/r0wh4n/ping-plugin" className="text-text underline underline-offset-4" rel="noopener">
+          github.com/r0wh4n/ping-plugin
         </a>
-        , so you can check everything below.
+        .
       </p>
     ),
   },
@@ -470,7 +471,7 @@ export default function PrivacyPage() {
           <Link href="/" className="mono font-bold">
             ping<span className="text-[color:var(--faint)]">.chat</span>
           </Link>
-          <span className="text-[color:var(--faint)]">Private by default · end-to-end encrypted texts · open source</span>
+          <span className="text-[color:var(--faint)]">Private by default · end-to-end encrypted texts</span>
         </div>
       </footer>
     </main>
