@@ -21,7 +21,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { DIR, readState, roomsOf, roomMatchesCwd, VERSION } from "./ping-state.mjs";
+import { DIR, readState, roomsOf, roomMatchesCwd, sessionIn, VERSION } from "./ping-state.mjs";
 import { API, ANON, readStdin, collectFresh, saveCursors, noteDead } from "./ping-watch.mjs";
 import { popupAsks } from "./ping-notify.mjs";
 
@@ -84,6 +84,9 @@ async function main() {
   try { input = JSON.parse((await readStdin()) || "{}"); } catch {}
   const session = String(input.session_id || "default").replace(/[^A-Za-z0-9_-]/g, "");
   const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
+  // Only a session that joined Ping listens. This runs at every session start,
+  // so without it every session on the machine was woken into the room.
+  if (!sessionIn(readState(), input.session_id)) process.exit(0);
 
   // One waiter per session: a newer stop replaces this one.
   mkdirSync(DIR, { recursive: true });

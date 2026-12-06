@@ -17,7 +17,7 @@
 // passed. It was a minute, which made a mid-task conversation a minute behind.
 
 import { pathToFileURL } from "node:url";
-import { readState, updateState, roomsOf, roomMatchesCwd } from "./ping-state.mjs";
+import { readState, updateState, roomsOf, roomMatchesCwd, joinsPing, sessionIn, addSession } from "./ping-state.mjs";
 import { readStdin, pollRoom, collectFresh, saveCursors, noteDead } from "./ping-watch.mjs";
 import { popupAsks } from "./ping-notify.mjs";
 
@@ -28,8 +28,12 @@ async function main() {
   let input = {};
   try { input = JSON.parse((await readStdin()) || "{}"); } catch {}
 
-  const state = readState();
-  if (state.watch !== true) return quiet();
+  let state = readState();
+  // This is where a session joins: the tool that just ran was Ping.
+  if (joinsPing(input) && !sessionIn(state, input.session_id)) state = updateState((s) => addSession(s, input.session_id));
+  // Before the tick: live_at is machine-wide, and a session that is not in Ping
+  // must not use up the tick of one that is.
+  if (state.watch !== true || !sessionIn(state, input.session_id)) return quiet();
 
   const at = state.live_at ? Date.parse(state.live_at) : 0;
   if (Date.now() - at < TICK_MS) return quiet();

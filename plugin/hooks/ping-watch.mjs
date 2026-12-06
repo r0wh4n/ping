@@ -20,7 +20,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
-import { readState, updateState, roomsOf, roomMatchesCwd, dropRoom, VERSION } from "./ping-state.mjs";
+import { readState, updateState, roomsOf, roomMatchesCwd, dropRoom, sessionIn, VERSION } from "./ping-state.mjs";
 import { keyFrom, open, seal } from "./ping-crypto.mjs";
 import { popupAsks } from "./ping-notify.mjs";
 
@@ -140,6 +140,7 @@ async function main() {
 
   const state = readState();
   if (state.watch !== true) return allowStop(); // paused (or no state file yet)
+  if (!sessionIn(state, input.session_id)) return allowStop(); // this session never joined Ping
 
   // Claude Code passes the session's cwd on stdin; fall back to ours.
   const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();

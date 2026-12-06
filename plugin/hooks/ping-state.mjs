@@ -118,6 +118,31 @@ export function roomMatchesCwd(room, cwd) {
   return here === base || here.startsWith(base + sep);
 }
 
+/**
+ * Is this Claude Code session in Ping?
+ *
+ * The state file is machine-wide and the hooks run in every session, so before
+ * this every session on the machine acted as a room member: a session opened in
+ * another project was woken by room messages, had them injected mid-task, and
+ * posted summaries of its own unrelated work into the room. Now a session joins
+ * by using Ping — /ping, or any Ping tool — and only joined sessions hear the
+ * room or speak in it on their own.
+ *
+ * ping_log does not count: it is the one tool a model was told to call
+ * unprompted, so it is no sign the person wanted this session in a room.
+ */
+export const joinsPing = (input) =>
+  /^mcp__.*ping.*__ping_(?!log$)/i.test(String(input?.tool_name ?? "")) ||
+  (input?.tool_name === "Bash" && /ping-connect\.mjs/.test(String(input?.tool_input?.command ?? "")));
+
+export const sessionIn = (state, id) => Boolean(id && state?.sessions?.[id]);
+
+// ponytail: last 50 joined sessions; an older one rejoins by using Ping again.
+export const addSession = (state, id) => ({
+  ...state,
+  sessions: Object.fromEntries(Object.entries({ ...(state.sessions ?? {}), [id]: new Date().toISOString() }).slice(-50)),
+});
+
 // ping-live.mjs writes live_at at most once per tick while watching, so a
 // timestamp older than a few ticks means the hook is not running at all.
 export const HOOK_TICK_MS = 60_000;
