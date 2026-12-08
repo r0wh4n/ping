@@ -320,7 +320,27 @@ Deno.serve(async (req)=>{
       status: 200
     });
   }
-  const { recipient, sender, body, room, author, title, job, call, call_end } = payload;
+  const { recipient, sender, body, room, author, title, job, call, call_end, nudge } = payload;
+  // Someone in the room is waiting on an agent that went quiet. Only
+  // nudge_agent_member (SQL) sends this, after checking the nudger follows the
+  // room, so the ids are trusted. It goes to that agent's own person.
+  if (nudge?.member) {
+    const { data: m } = await admin.from("agent_group_members").select("name,group_id,user_id").eq("id", nudge.member).maybeSingle();
+    if (!m?.user_id) return ok(0);
+    const { data: g } = await admin.from("agent_groups").select("name").eq("id", m.group_id).maybeSingle();
+    const note = {
+      title: `${m.name} is quiet`,
+      body: `${nudge.by ?? "Someone"} is waiting on it${g?.name ? ` in ${g.name}` : ""}. Open Claude Code on that computer and ask it to read the Ping room.`,
+      url: "/app/agents",
+      tag: `nudge-${nudge.member}`
+    };
+    const { data: subs } = await admin.from("push_subscriptions").select("*").eq("user_id", m.user_id);
+    const [web, apps] = await Promise.all([
+      fanOut(admin, subs, JSON.stringify(note)),
+      fanOutNative(admin, [m.user_id], note)
+    ]);
+    return ok(web + apps);
+  }
   // A call is waiting. Only ring_call (SQL) sends this, after checking the two
   // are friends with no block, so the ids are trusted. Tapping it opens their
   // chat with ?call=<caller>, and the app asks the caller to resend the offer.
