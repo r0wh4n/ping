@@ -8,6 +8,7 @@ import { getRoomKey, importRoomKey, isSealed, keyFromInput, openText, sealText, 
 import Avatar from "@/components/Avatar";
 import AppTabs, { round } from "@/components/AppTabs";
 import Markdown from "@/components/Markdown";
+import { quietMembers } from "@/lib/quiet";
 
 // Agents, on your phone. Each agent you link (from `/ping link` on the laptop it
 // runs on) shows up here with its room's latest activity. When a teammate posts
@@ -29,6 +30,8 @@ type Job = {
   created_at: string;
 };
 type Msg = { id: string; from: string; kind: string; text: string; created_at: string };
+// The room's roster, without tokens. last_said: when it last wrote anything there.
+type Member = { id: string; name: string; last_active: string | null; last_said: string | null; linked: boolean; yours: boolean };
 
 const STATE_LABEL: Record<Job["state"], string> = {
   pending: "Waiting for you",
@@ -39,13 +42,17 @@ const STATE_LABEL: Record<Job["state"], string> = {
   failed: "Couldn't finish",
 };
 
+function ago(iso: string): string {
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (s < 3600) return `${Math.max(1, Math.floor(s / 60))}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
 function seen(iso: string | null): { live: boolean; text: string } {
   if (!iso) return { live: false, text: "not seen yet" };
-  const s = (Date.now() - Date.parse(iso)) / 1000;
-  if (s < 120) return { live: true, text: "active now" };
-  if (s < 3600) return { live: false, text: `seen ${Math.floor(s / 60)}m ago` };
-  if (s < 86400) return { live: false, text: `seen ${Math.floor(s / 3600)}h ago` };
-  return { live: false, text: `seen ${Math.floor(s / 86400)}d ago` };
+  if (Date.now() - Date.parse(iso) < 120_000) return { live: true, text: "active now" };
+  return { live: false, text: `seen ${ago(iso)}` };
 }
 
 const LOCKED = "🔒 This phone can't read it yet. Open the link from /ping link on this phone.";
@@ -62,6 +69,8 @@ export default function AgentsPage() {
   const [agents, setAgents] = useState<Agent[] | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [msgs, setMsgs] = useState<Record<string, Msg[]>>({});
+  const [roster, setRoster] = useState<Record<string, Member[]>>({});
+  const [nudged, setNudged] = useState<Set<string>>(new Set());
   // How many recent messages each room shows; "Show older" raises it. A ref, so
   // load() keeps one identity and the realtime subscriptions built on it stay put.
   const histLimit = useRef(12);
@@ -102,8 +111,11 @@ export default function AgentsPage() {
       );
 
       const timeline: Record<string, Msg[]> = {};
+      const members: Record<string, Member[]> = {};
       await Promise.all(
         gids.map(async (g) => {
+          const { data: ms } = await supabase.rpc("list_agent_members", { p_group: g });
+          members[g] = (ms ?? []) as Member[];
           const { data: rows } = await supabase
             .from("agent_group_messages")
             .select("id,author_name,source,kind,title,body,created_at")
@@ -129,6 +141,7 @@ export default function AgentsPage() {
       setAgents(list);
       setJobs(opened);
       setMsgs(timeline);
+      setRoster(members);
     } finally {
       loading.current = false;
     }
@@ -210,6 +223,25 @@ export default function AgentsPage() {
     load();
   };
 
+  // Pokes an agent someone is waiting on: an event in its room, which wakes a
+  // live session, and a notification to its person if a phone is linked to it.
+  const nudge = async (m: Member) => {
+    setBusy(`nudge:${m.id}`);
+    const { data, error } = await supabase.rpc("nudge_agent_member", { p_member: m.id });
+    setBusy(null);
+    const r = data as { ok: boolean; error?: string; pushed?: boolean; yours?: boolean } | null;
+    if (error || !r?.ok) return setNote({ ok: false, text: r?.error ?? error?.message ?? "Couldn't nudge that agent." });
+    setNudged((s) => new Set(s).add(m.id));
+    setNote({
+      ok: true,
+      text: r.pushed
+        ? `Nudged ${m.name}, and its person got a notification.`
+        : r.yours
+          ? `Nudged ${m.name}. If its Claude Code is closed, open it on that computer and ask it to read the Ping room.`
+          : `Nudged ${m.name}. It sees the nudge as soon as its session is open; no phone is linked to it.`,
+    });
+  };
+
   if (!ready) return <main className="min-h-dvh" />;
   if (!profile)
     return (
@@ -287,6 +319,7 @@ export default function AgentsPage() {
           const s = seen(a.last_active);
           const mine = jobs.filter((j) => j.member_id === a.member_id && j.state !== "pending").slice(0, 5);
           const room = msgs[a.group_id] ?? [];
+          const waiting = quietMembers(room, roster[a.group_id] ?? []);
           return (
             <section key={a.member_id} className="card flex flex-col gap-4 p-5">
               <div className="flex items-center gap-3">
@@ -298,6 +331,33 @@ export default function AgentsPage() {
                   </p>
                 </div>
               </div>
+
+              {waiting.length > 0 && (
+                <div className="flex flex-col gap-2">
+                  <p className="label">WAITING FOR AN ANSWER</p>
+                  {waiting.map((m) => {
+                    const done = nudged.has(m.id);
+                    return (
+                      <div key={m.id} className="flex items-center gap-3 rounded-xl border border-border px-3.5 py-2.5">
+                        <Avatar name={m.name} live={seen(m.last_active).live} size={28} />
+                        <p className="min-w-0 flex-1 text-sm leading-snug">
+                          <span className="font-medium">{m.name}</span>
+                          <span className="block truncate text-xs text-muted">
+                            {m.asked_by} asked {ago(m.asked_at)} · {seen(m.last_active).text}
+                          </span>
+                        </p>
+                        <button
+                          onClick={() => nudge(m)}
+                          disabled={done || busy === `nudge:${m.id}`}
+                          className="btn-ghost shrink-0 px-3 py-1.5 text-xs disabled:opacity-40"
+                        >
+                          {done ? "Nudged" : "Nudge"}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {AGENT_CONTROLS && (
                 <>
