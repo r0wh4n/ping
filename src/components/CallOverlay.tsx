@@ -82,13 +82,14 @@ const Icon = ({ d, slash }: { d: string; slash?: boolean }) => (
 const PHONE = "M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.6 2.6a2 2 0 0 1-.4 2.1L8 9.6a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.8.3 1.7.5 2.6.6a2 2 0 0 1 1.7 2z";
 const MIC = "M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM5 10a7 7 0 0 0 14 0M12 19v3";
 const CAM = "M23 7l-7 5 7 5V7zM14 5H3a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z";
+const SPEAKER = "M11 5 6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14";
 const FLIP =
   "M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5M18 22l-3-3 3-3M6 2l3 3-3 3M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z";
 
 export function CallProvider({ profile, children }: { profile: Profile | null; children: React.ReactNode }) {
   const call = useCall(profile);
   const {
-    state, peer, withVideo, muted, camOn, peerMuted, peerCamOn, facing, canFlip,
+    state, peer, withVideo, muted, camOn, peerMuted, peerCamOn, facing, canFlip, speaker,
     error, localStream, remoteStream, startedAt, debug, tracelog,
   } = call;
   // Tick a clock while connected and derive the duration from it, rather than
@@ -148,7 +149,7 @@ export function CallProvider({ profile, children }: { profile: Profile | null; c
             </>
           )}
 
-          <div className="relative flex h-full flex-col items-center justify-between pb-[max(2rem,env(safe-area-inset-bottom))] pl-[max(1.5rem,env(safe-area-inset-left))] pr-[max(1.5rem,env(safe-area-inset-right))] pt-[max(3rem,env(safe-area-inset-top))]">
+          <div className="relative flex h-full flex-col items-center justify-between pb-[max(2rem,env(safe-area-inset-bottom))] pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))] pt-[max(3rem,env(safe-area-inset-top))]">
             <div className="flex flex-col items-center gap-2 text-center">
               <p className="label">{line}</p>
               <p className="mono text-2xl">@{peer?.username ?? ""}</p>
@@ -177,7 +178,7 @@ export function CallProvider({ profile, children }: { profile: Profile | null; c
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-center gap-4">
+            <div className="flex flex-wrap items-center justify-center gap-3">
               {state === "ringing" ? (
                 <>
                   <Round onClick={call.decline} label="Decline call" danger>
@@ -192,6 +193,11 @@ export function CallProvider({ profile, children }: { profile: Profile | null; c
                   {live && localStream && (
                     <Round onClick={call.toggleMute} label={muted ? "Unmute" : "Mute"} active={muted}>
                       <Icon d={MIC} slash={muted} />
+                    </Round>
+                  )}
+                  {live && speaker !== null && (
+                    <Round onClick={() => void call.toggleSpeaker()} label="Speaker" active={speaker}>
+                      <Icon d={SPEAKER} />
                     </Round>
                   )}
                   {live && withVideo && localStream && (
