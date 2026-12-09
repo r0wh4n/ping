@@ -15,13 +15,15 @@ import { normalizeUsername } from "@/lib/username";
 import Onboarding from "./Onboarding";
 import NewGroup from "./NewGroup";
 import AppTabs, { round } from "@/components/AppTabs";
+import Avatar from "@/components/Avatar";
+import { avatarUrl } from "@/lib/avatar";
 
 export default function AppHome() {
-  const { profile, ready, signUp, logIn, signOut, deleteAccount } = useProfile();
+  const { profile, ready, signUp, logIn, signOut } = useProfile();
 
   if (!ready) return <main className="min-h-dvh" />;
   if (!profile) return <AuthScreen signUp={signUp} logIn={logIn} />;
-  return <SignedInHome profile={profile} onSignOut={signOut} onDeleteAccount={deleteAccount} />;
+  return <SignedInHome profile={profile} onSignOut={signOut} />;
 }
 
 // ---- Login / sign up -----------------------------------------------------
@@ -159,11 +161,9 @@ function AuthScreen({ signUp, logIn }: { signUp: AuthFn; logIn: AuthFn }) {
 function SignedInHome({
   profile,
   onSignOut,
-  onDeleteAccount,
 }: {
   profile: Profile;
   onSignOut: () => void;
-  onDeleteAccount: () => Promise<{ ok: boolean; error?: string }>;
 }) {
   const router = useRouter();
   const { friends, incoming, outgoing, addByHandle, respond, removeFriend } = useFriends(profile);
@@ -178,25 +178,6 @@ function SignedInHome({
 
   // remove-friend inline confirm (which friend row is asking to confirm)
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
-
-  // delete-account danger zone
-  const [showDelete, setShowDelete] = useState(false);
-  const [deleteConfirm, setDeleteConfirm] = useState("");
-  const [deleteErr, setDeleteErr] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState(false);
-
-  const canDelete = deleteConfirm.trim().replace(/^@/, "").toLowerCase() === profile.username;
-  const removeAccount = async () => {
-    if (deleting || !canDelete) return;
-    setDeleting(true);
-    setDeleteErr(null);
-    const res = await onDeleteAccount();
-    if (!res.ok) {
-      setDeleteErr(res.error ?? "Couldn't delete your account.");
-      setDeleting(false);
-    }
-    // on success the auth state flips and this screen unmounts to the login view
-  };
 
   const [status, setStatus] = useState("");
   const [editingStatus, setEditingStatus] = useState(false);
@@ -392,9 +373,9 @@ function SignedInHome({
         <div className="idcard">
           <div className="flex items-center justify-between">
             <span className="text-lg font-semibold">@{profile.username}</span>
-            <span className="flex items-center gap-2 text-xs text-muted">
-              <span className="live-dot" /> online
-            </span>
+            <Link href="/app/settings" className="text-xs text-muted transition hover:text-text">
+              Edit profile →
+            </Link>
           </div>
           <div className="my-4 hair" />
           <dl className="kv">
@@ -529,31 +510,24 @@ function SignedInHome({
                 const isOnline = online.has(f.id);
                 return (
                   <li key={f.id} className="flex items-center justify-between gap-3 py-3">
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        className={
-                          isOnline
-                            ? "live-dot shrink-0"
-                            : "inline-block h-2 w-2 shrink-0 rounded-full bg-[color:var(--faint)]"
-                        }
-                        title={isOnline ? "online" : "offline"}
-                      />
+                    <span className="flex min-w-0 items-center gap-3">
+                      <Avatar name={f.name || f.username} src={avatarUrl(f.avatar)} live={isOnline} size={36} />
                       <span className="min-w-0">
-                        <span className="mono flex items-center gap-2">
-                          <span className={unread[f.id] ? "font-semibold text-[color:var(--text)]" : ""}>@{f.username}</span>
+                        <span className="flex items-center gap-2">
+                          <span className={`truncate ${f.name ? "" : "mono"} ${unread[f.id] ? "font-semibold text-[color:var(--text)]" : ""}`}>
+                            {f.name || `@${f.username}`}
+                          </span>
                           {unread[f.id] > 0 && (
                             <span className="grid h-5 min-w-[1.25rem] place-items-center rounded-full bg-[color:var(--bubble-out-bg)] px-1.5 text-[11px] font-semibold text-[color:var(--bubble-out-fg)]">
                               {unread[f.id] > 9 ? "9+" : unread[f.id]}
                             </span>
                           )}
                         </span>
-                        {f.status ? (
-                          <span className="block truncate text-xs text-muted">{f.status}</span>
-                        ) : (
-                          <span className="block text-xs text-[color:var(--faint)]">
-                            {isOnline ? "online" : "offline"}
-                          </span>
-                        )}
+                        {/* With a name on line one, the @handle leads line two. */}
+                        <span className={`block truncate text-xs ${f.status ? "text-muted" : "text-[color:var(--faint)]"}`}>
+                          {f.name && <span className="mono">@{f.username} · </span>}
+                          {f.status || (isOnline ? "online" : "offline")}
+                        </span>
                       </span>
                     </span>
                     {confirmRemove === f.id ? (
@@ -653,65 +627,6 @@ function SignedInHome({
           </div>
         )}
 
-        {/* danger zone — delete account */}
-        <div className="mt-2 pb-4">
-          {!showDelete ? (
-            <div className="flex items-center gap-5">
-              <Link href="/privacy" className="text-xs text-[color:var(--faint)] transition hover:text-text">
-                Privacy policy
-              </Link>
-              <button
-                onClick={() => setShowDelete(true)}
-                className="text-xs text-[color:var(--faint)] transition hover:text-[color:var(--danger)]"
-              >
-                Delete account
-              </button>
-            </div>
-          ) : (
-            <div className="card p-5 !border-red-500/20">
-              <p className="label text-[color:var(--danger)]">DELETE ACCOUNT</p>
-              <p className="mt-3 text-sm text-muted">
-                This permanently deletes your account, your friends, and every message, photo, video and voice note you&apos;ve sent or received. Groups you started stay, without your name. Agent rooms you own aren&apos;t removed, so delete those first.
-                It can&apos;t be undone.
-              </p>
-              <p className="mt-3 text-sm text-muted">
-                Type <span className="mono text-text">@{profile.username}</span> to confirm.
-              </p>
-              <input
-                value={deleteConfirm}
-                onChange={(e) => {
-                  setDeleteConfirm(e.target.value);
-                  setDeleteErr(null);
-                }}
-                onKeyDown={(e) => e.key === "Enter" && removeAccount()}
-                placeholder={`@${profile.username}`}
-                autoCapitalize="none"
-                autoCorrect="off"
-                className="mono mt-3 w-full rounded-lg border border-[color:var(--border-strong)] bg-[color:var(--bg)] px-3 py-2.5 outline-none placeholder:text-[color:var(--faint)] focus:border-red-400"
-              />
-              {deleteErr && <p className="mt-2 text-sm text-[color:var(--danger)]">{deleteErr}</p>}
-              <div className="mt-4 flex items-center gap-2">
-                <button
-                  onClick={removeAccount}
-                  disabled={deleting || !canDelete}
-                  className="btn-ghost justify-center !border-red-500/50 text-[color:var(--danger)] hover:!border-red-400 hover:!bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {deleting ? "Deleting…" : "Delete everything"}
-                </button>
-                <button
-                  onClick={() => {
-                    setShowDelete(false);
-                    setDeleteConfirm("");
-                    setDeleteErr(null);
-                  }}
-                  className="btn-ghost"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
       </div>
     </main>
   );

@@ -5,6 +5,8 @@ import { sendsMessage, grow } from "@/lib/compose";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent } from "react";
+import Avatar from "@/components/Avatar";
+import { avatarUrl } from "@/lib/avatar";
 import { useProfile } from "@/hooks/useProfile";
 import { useDM, type DMsg } from "@/hooks/useDM";
 import { fmtTime } from "@/lib/time";
@@ -79,6 +81,8 @@ export default function DMPage() {
     friendTyping,
     friendSeenAt,
     friendStatus,
+    friendName,
+    friendAvatar,
     clearAfter,
     pinnedId,
     scheduled,
@@ -325,9 +329,9 @@ export default function DMPage() {
           ← <span className="hidden sm:inline">Friends</span>
         </Link>
         <div className="min-w-0 flex-1 text-center">
-          <div className="flex items-center justify-center gap-1.5 text-[15px]">
-            {friendActive && <span className="live-dot shrink-0" />}
-            <span className="truncate font-medium">@{handle}</span>
+          <div className="flex items-center justify-center gap-2 text-[15px]">
+            <Avatar name={friendName || handle} src={avatarUrl(friendAvatar)} live={friendActive} size={26} />
+            <span className={`truncate font-medium ${friendName ? "" : "mono"}`}>{friendName || `@${handle}`}</span>
           </div>
           <div className="truncate text-[11.5px] text-muted">
             {friendTyping ? "typing…" : friendActive ? "active now" : friendStatus || ""}

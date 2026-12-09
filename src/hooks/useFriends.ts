@@ -5,7 +5,8 @@ import { supabase } from "@/lib/supabase";
 import { normalizeUsername } from "@/lib/username";
 import type { Profile } from "@/hooks/useProfile";
 
-export type Person = { id: string; username: string; status?: string };
+// name: the display name they set in Settings ("" if none); avatar: their photo's path.
+export type Person = { id: string; username: string; status?: string; name?: string; avatar?: string | null };
 export type Request = { friendshipId: string; person: Person };
 
 type Friendship = {
@@ -32,13 +33,15 @@ export function useFriends(profile: Profile | null) {
 
   const resolve = useCallback(async (ids: string[]): Promise<Record<string, Person>> => {
     if (ids.length === 0) return {};
-    const { data } = await supabase.from("profiles").select("id,username,status").in("id", ids);
+    const { data } = await supabase.from("profiles").select("id,username,status,display_name,avatar").in("id", ids);
     const map: Record<string, Person> = {};
     (data ?? []).forEach((p) => {
       map[String(p.id)] = {
         id: String(p.id),
         username: String(p.username),
         status: p.status ? String(p.status) : "",
+        name: p.display_name ? String(p.display_name) : "",
+        avatar: p.avatar ? String(p.avatar) : null,
       };
     });
     return map;

@@ -37,6 +37,10 @@ Deno.serve(async (req)=>{
       ok: false,
       error: "Not signed in."
     }, 401);
+    // Profile photos live in Storage, which no cascade reaches: empty the
+    // person's avatars folder first (a profile keeps at most a couple of files).
+    const { data: photos } = await admin.storage.from("avatars").list(user.id);
+    if (photos?.length) await admin.storage.from("avatars").remove(photos.map((p)=>`${user.id}/${p.name}`));
     const { error: dErr } = await admin.auth.admin.deleteUser(user.id);
     if (dErr) return json({
       ok: false,
