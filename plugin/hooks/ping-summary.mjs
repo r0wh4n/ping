@@ -126,15 +126,31 @@ export function cleanLine(raw) {
   return redact(line.replace(/^["'“”]+|["'“”.]+$/g, "")).trim() || null;
 }
 
+/**
+ * Where this session's turn summary goes, or null for nowhere.
+ *
+ * A session that joined Ping posts to its active room, as before. Any other
+ * session posts nothing, unless PING_GLOBAL_ROOM names a room this machine is
+ * in: set it under "env" in ~/.claude/settings.json to follow every session on
+ * the machine from the phone. That only posts. A session still hears the room,
+ * and is woken by it, only after /ping or a Ping tool, so one message from the
+ * phone does not wake every open session.
+ */
+export function summaryRoom(state, sessionId, cwd, env = process.env) {
+  if (sessionIn(state, sessionId)) return statusRoom(roomsOf(state).filter((r) => roomMatchesCwd(r, cwd)), state.active);
+  const name = env.PING_GLOBAL_ROOM;
+  return name ? roomsOf(state).find((r) => r.group === name) ?? null : null;
+}
+
 async function main() {
   let input = {};
   try { input = JSON.parse((await readStdin()) || "{}"); } catch {}
   const state = readState();
   if (state.status === false || state.watch === false || !input.transcript_path) return;
-  if (!sessionIn(state, input.session_id)) return; // never post the work of a session that is not in Ping
   const cwd = typeof input.cwd === "string" && input.cwd ? input.cwd : process.cwd();
-  const room = statusRoom(roomsOf(state).filter((r) => roomMatchesCwd(r, cwd)), state.active);
-  if (!room) return;
+  const joined = sessionIn(state, input.session_id);
+  const room = summaryRoom(state, input.session_id, cwd);
+  if (!room) return; // never post the work of a session that is not in Ping
 
   const session = String(input.session_id || "default");
   const since = state.summary_until?.[session] ?? "";
@@ -149,13 +165,15 @@ async function main() {
   if (!turn.actions.length) return mark(); // talked, or only used Ping: nothing to report
 
   const line = cleanLine(await haiku(PROMPT(turn.task, turn.actions, input.last_assistant_message))) ?? fallbackLine(turn.actions);
-  if (!line || line === state.summary_text) return mark();
+  // Every session posts as this machine's one member, so say which project.
+  const text = line && !joined ? `${basename(cwd)}: ${line}` : line;
+  if (!text || text === state.summary_text) return mark();
   const key = keyFrom(room.key);
   await new Promise((resolve) => execFile("curl", ["-s", "-X", "POST", API,
     "-H", `apikey: ${ANON}`, "-H", `Authorization: Bearer ${room.token}`,
     "-H", "Content-Type: application/json", "-H", `x-ping-plugin: ${VERSION}`,
-    "-d", JSON.stringify({ action: "log", text: key ? seal(line, key) : line })], { timeout: 15000 }, () => resolve()));
-  mark({ summary_text: line });
+    "-d", JSON.stringify({ action: "log", text: key ? seal(text, key) : text })], { timeout: 15000 }, () => resolve()));
+  mark({ summary_text: text });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().finally(() => process.exit(0));

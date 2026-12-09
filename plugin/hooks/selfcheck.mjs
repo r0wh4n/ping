@@ -15,7 +15,7 @@ import { join as joinPath } from "node:path";
 import { newRoomKey, keyFrom, seal, openDeep, sealArgs } from "./ping-crypto.mjs";
 import { interactive } from "./ping-wake.mjs";
 import { render as renderSkill, MARK as SKILL_MARK, anywhereOnce } from "./ping-command.mjs";
-import { turnOf, actionOf, fallbackLine, cleanLine, PROMPT } from "./ping-summary.mjs";
+import { turnOf, actionOf, fallbackLine, cleanLine, PROMPT, summaryRoom } from "./ping-summary.mjs";
 
 // --- @mention -------------------------------------------------------------
 assert.equal(mentionsMe("hey @rohan can you look", "rohan"), true, "plain mention");
@@ -554,6 +554,16 @@ assert.match(VERSION, /^\d+\.\d+\.\d+$/, "VERSION must come from the manifest, n
   for (let i = 0; i < 60; i++) many = addSession(many, "s" + i);
   assert.equal(Object.keys(many.sessions).length, 50, "only the last 50 are kept");
   assert.equal(sessionIn(many, "s59"), true, "the newest stays");
+}
+
+// --- PING_GLOBAL_ROOM: every session on the machine posts its summaries -----
+{
+  const st = addSession({ watch: true, active: "Collab", rooms: [{ token: "a", group: "Collab" }, { token: "b", group: "Mine" }] }, "joined");
+  const room = (id, env) => summaryRoom(st, id, "/x", env)?.group ?? null;
+  assert.equal(room("other", {}), null, "off by default: a session that never joined posts nothing");
+  assert.equal(room("other", { PING_GLOBAL_ROOM: "Mine" }), "Mine", "with the switch, it posts to the named room");
+  assert.equal(room("joined", { PING_GLOBAL_ROOM: "Mine" }), "Collab", "a joined session keeps its own active room");
+  assert.equal(room("other", { PING_GLOBAL_ROOM: "Typo" }), null, "a room this machine is not in posts nowhere, never a guess");
 }
 
 console.log(`selfcheck: all assertions passed (plugin ${VERSION})`);
