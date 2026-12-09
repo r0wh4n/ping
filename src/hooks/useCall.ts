@@ -8,7 +8,11 @@ import { getIdentity, encryptFor, decryptFrom } from "@/lib/crypto";
 import type { Profile } from "@/hooks/useProfile";
 import { keepsOutgoingCall, callSlotFree, callAnswered, type CallState } from "@/lib/call";
 import { playRing, startVibrate, notifyIncoming } from "@/lib/ringtone";
-import { pingCalls } from "@/lib/push";
+import { pingCalls, pingSpeaker } from "@/lib/push";
+
+// Chromium's names for an Android phone's call outputs (CommunicationDeviceSelector).
+const SPEAKER = "Speakerphone";
+const EARPIECE = "Headset earpiece";
 
 export type { CallState } from "@/lib/call";
 export type CallPeer = { id: string; username: string; pub: string | null };
@@ -109,6 +113,9 @@ export function useCall(profile: Profile | null) {
   const [peerCamOn, setPeerCamOn] = useState(true);
   const [facing, setFacing] = useState<"user" | "environment">("user");
   const [canFlip, setCanFlip] = useState(false);
+  // Loudspeaker (where phones play calls) or earpiece; null where it can't be
+  // switched (a laptop, or an app build without the switch).
+  const [speaker, setSpeaker] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
@@ -311,6 +318,8 @@ export function useCall(profile: Profile | null) {
     setPeerCamOn(true);
     setFacing("user");
     setCanFlip(false);
+    setSpeaker(null);
+    pingSpeaker()?.set({}).catch(() => {});
   }, []);
 
   const finish = useCallback(
@@ -404,12 +413,15 @@ export function useCall(profile: Profile | null) {
     setLocalStream(stream);
     setCamOn(video);
     // Phones have a front and a back camera; a laptop usually has one, and a
-    // flip button there would do nothing.
-    if (video)
-      navigator.mediaDevices
-        .enumerateDevices()
-        .then((d) => setCanFlip(d.filter((x) => x.kind === "videoinput").length > 1))
-        .catch(() => {});
+    // flip button there would do nothing. Same for speaker and earpiece.
+    navigator.mediaDevices
+      .enumerateDevices()
+      .then((d) => {
+        setCanFlip(video && d.filter((x) => x.kind === "videoinput").length > 1);
+        const mics = d.filter((x) => x.kind === "audioinput").map((x) => x.label);
+        if (pingSpeaker() || (mics.includes(SPEAKER) && mics.includes(EARPIECE))) setSpeaker(true);
+      })
+      .catch(() => {});
     return stream;
   }, []);
 
@@ -802,6 +814,43 @@ export function useCall(profile: Profile | null) {
     sendMedia();
   }, [facing, sendMedia]);
 
+  /**
+   * Loudspeaker ↔ earpiece. The iPhone app switches natively. Android's web
+   * view lists the two as microphones, and opening one sends the call's sound
+   * there too, so the mic is swapped like the camera in flipCam.
+   */
+  const toggleSpeaker = useCallback(async () => {
+    const on = !speaker;
+    const native = pingSpeaker();
+    if (native) {
+      await native.set({ on }).catch(() => {});
+      return setSpeaker(on);
+    }
+    const stream = local.current;
+    const old = stream?.getAudioTracks()[0];
+    if (!stream || !old) return;
+    const want = on ? SPEAKER : EARPIECE;
+    const dev = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).find(
+      (d) => d.kind === "audioinput" && d.label === want
+    );
+    const track =
+      dev &&
+      (await navigator.mediaDevices
+        .getUserMedia({ audio: { deviceId: { exact: dev.deviceId } } })
+        .then((s) => s.getAudioTracks()[0])
+        .catch(() => null));
+    if (!track) return;
+    // The call may have ended while the new mic opened.
+    if (local.current !== stream) return track.stop();
+    track.enabled = old.enabled;
+    await pc.current?.getSenders().find((s) => s.track === old)?.replaceTrack(track);
+    stream.removeTrack(old);
+    stream.addTrack(track);
+    old.stop(); // after the new one is open, so the call never leaves call mode
+    setLocalStream(new MediaStream(stream.getTracks()));
+    setSpeaker(on);
+  }, [speaker]);
+
   return {
     debug,
     tracelog,
@@ -814,6 +863,7 @@ export function useCall(profile: Profile | null) {
     peerCamOn,
     facing,
     canFlip,
+    speaker,
     error,
     localStream,
     remoteStream,
@@ -825,5 +875,6 @@ export function useCall(profile: Profile | null) {
     toggleMute,
     toggleCam,
     flipCam,
+    toggleSpeaker,
   };
 }

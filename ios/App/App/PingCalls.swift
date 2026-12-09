@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Capacitor
+import AVFoundation
 import CallKit
 import PushKit
 
@@ -226,5 +227,64 @@ public class PingCallsPlugin: CAPPlugin, CAPBridgedPlugin {
         let ringing = call.getBool("ringing") ?? false
         DispatchQueue.main.async { PingCallManager.shared.endCall(caller, ringingOnly: ringing) }
         call.resolve()
+    }
+}
+
+/// Loudspeaker or earpiece during a call. A web page can't choose on an iPhone:
+/// WebKit plays call audio on the loudspeaker (video-chat mode, defaultToSpeaker).
+/// The earpiece needs voice-chat mode without defaultToSpeaker. WebKit puts its
+/// own settings back whenever its media changes, so the choice is applied again
+/// after every route change. Its presence tells the site this build can switch.
+@objc(PingSpeakerPlugin)
+public class PingSpeakerPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "PingSpeakerPlugin"
+    public let jsName = "PingSpeaker"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "set", returnType: CAPPluginReturnPromise)
+    ]
+
+    /// nil outside a call: the route is WebKit's.
+    private var speaker: Bool?
+
+    override public func load() {
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(routeChanged), name: AVAudioSession.routeChangeNotification, object: nil)
+    }
+
+    /// {on: true} loudspeaker, {on: false} earpiece, {} the call is over.
+    @objc func set(_ call: CAPPluginCall) {
+        let on = call.getBool("on")
+        DispatchQueue.main.async {
+            self.speaker = on
+            self.apply()
+            call.resolve()
+        }
+    }
+
+    @objc private func routeChanged() {
+        // Only while the mic is live: never touch a voice note playing later.
+        DispatchQueue.main.async {
+            if AVAudioSession.sharedInstance().category == .playAndRecord { self.apply() }
+        }
+    }
+
+    private func apply() {
+        let session = AVAudioSession.sharedInstance()
+        // Held to the ear: turn the screen off so a cheek can't press End.
+        UIDevice.current.isProximityMonitoringEnabled = speaker == false
+        guard let speaker else {
+            try? session.overrideOutputAudioPort(.none)
+            return
+        }
+        // Headphones, Bluetooth or a car: leave them be.
+        let out = session.currentRoute.outputs.first?.portType
+        guard out == .builtInSpeaker || out == .builtInReceiver else { return }
+        if speaker {
+            if out != .builtInSpeaker { try? session.overrideOutputAudioPort(.speaker) }
+        } else if out != .builtInReceiver {
+            try? session.setCategory(
+                .playAndRecord, mode: .voiceChat, options: session.categoryOptions.subtracting(.defaultToSpeaker))
+            try? session.overrideOutputAudioPort(.none)
+        }
     }
 }

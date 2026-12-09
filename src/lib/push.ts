@@ -38,6 +38,18 @@ export function pingCalls(): PingCalls | null {
 }
 
 /**
+ * The iPhone app's loudspeaker/earpiece switch (PingSpeakerPlugin), present
+ * only in builds that have it. A page can't choose the earpiece on an iPhone.
+ */
+type PingSpeaker = { set(o: { on?: boolean }): Promise<void> };
+export function pingSpeaker(): PingSpeaker | null {
+  const c = cap();
+  if (!c?.isNativePlatform() || c.getPlatform() !== "ios" || !c.isPluginAvailable("PingSpeaker")) return null;
+  return ((window as unknown as { Capacitor?: { Plugins?: Record<string, unknown> } }).Capacitor?.Plugins?.PingSpeaker ??
+    null) as PingSpeaker | null;
+}
+
+/**
  * Stores this iPhone's VoIP push token, the one calls ring through. It needs no
  * notification permission (CallKit is its own permission), so it's saved on
  * every launch, and again whenever iOS hands out a new one.
