@@ -103,6 +103,12 @@ export function useCall(profile: Profile | null) {
   const [withVideo, setWithVideo] = useState(false);
   const [muted, setMuted] = useState(false);
   const [camOn, setCamOn] = useState(false);
+  // What the other side says about their own mic and camera, so a camera they
+  // turned off shows as "camera off" rather than a frozen black frame.
+  const [peerMuted, setPeerMuted] = useState(false);
+  const [peerCamOn, setPeerCamOn] = useState(true);
+  const [facing, setFacing] = useState<"user" | "environment">("user");
+  const [canFlip, setCanFlip] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
@@ -114,6 +120,9 @@ export function useCall(profile: Profile | null) {
   const local = useRef<MediaStream | null>(null);
   const peerRef = useRef<CallPeer | null>(null);
   const pending = useRef<RTCIceCandidateInit[]>([]); // ICE that beat the remote description
+  // An offer's ICE that landed while the offer was still looking up the caller:
+  // sealed to a key not known yet, so held raw until the lookup finishes.
+  const early = useRef<{ from: string; raw: string[] } | null>(null);
   const offer = useRef<RTCSessionDescriptionInit | null>(null); // incoming, awaiting accept
   const ringTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const peerCh = useRef<RealtimeChannel | null>(null); // held open for the whole call
@@ -218,6 +227,17 @@ export function useCall(profile: Profile | null) {
     [trace]
   );
 
+  /** Tell the peer whether my mic and camera are on, so their screen can say so. */
+  const sendMedia = useCallback(() => {
+    const s = local.current;
+    if (!s || !me) return;
+    signal("media", {
+      from: me,
+      muted: !(s.getAudioTracks()[0]?.enabled ?? true),
+      cam: s.getVideoTracks()[0]?.enabled ?? false,
+    });
+  }, [me, signal]);
+
   /** One-shot send to someone who is not the current peer (turning down a second caller). */
   const signalOnce = useCallback((toUser: string, event: string, payload: Record<string, unknown>) => {
     // A broadcast only reaches listeners of the exact same topic. This used a
@@ -272,6 +292,7 @@ export function useCall(profile: Profile | null) {
     local.current?.getTracks().forEach((t) => t.stop());
     local.current = null;
     pending.current = [];
+    early.current = null;
     offer.current = null;
     lastOffer.current = null;
     const ch = peerCh.current;
@@ -286,6 +307,10 @@ export function useCall(profile: Profile | null) {
     startedAtRef.current = null;
     setMuted(false);
     setCamOn(false);
+    setPeerMuted(false);
+    setPeerCamOn(true);
+    setFacing("user");
+    setCanFlip(false);
   }, []);
 
   const finish = useCallback(
@@ -358,6 +383,8 @@ export function useCall(profile: Profile | null) {
           startedAtRef.current = startedAtRef.current ?? Date.now();
           setState("connected");
           setStartedAt(startedAtRef.current);
+          // A mute pressed while it rang may never have reached a phone that was still waking.
+          sendMedia();
         }
         if (conn.connectionState === "failed")
           finish(hasRelay.current ? "Connection failed." : "Connection failed — this network needs a TURN relay.");
@@ -365,14 +392,24 @@ export function useCall(profile: Profile | null) {
       pc.current = conn;
       return conn;
     },
-    [me, signal, seal, finish, trace]
+    [me, signal, seal, finish, trace, sendMedia]
   );
 
   const getMedia = useCallback(async (video: boolean) => {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video });
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: video ? { facingMode: "user" } : false,
+    });
     local.current = stream;
     setLocalStream(stream);
     setCamOn(video);
+    // Phones have a front and a back camera; a laptop usually has one, and a
+    // flip button there would do nothing.
+    if (video)
+      navigator.mediaDevices
+        .enumerateDevices()
+        .then((d) => setCanFlip(d.filter((x) => x.kind === "videoinput").length > 1))
+        .catch(() => {});
     return stream;
   }, []);
 
@@ -529,6 +566,11 @@ export function useCall(profile: Profile | null) {
         outgoing.current = false;
       }
 
+      // The caller trickles its ICE right behind the offer, while this lookup
+      // is still out. Those candidates failed the "from the current peer?"
+      // check and were dropped — usually the whole first burst — which left
+      // the call slow to connect or never connecting. Hold them instead.
+      early.current = { from, raw: [] };
       const { data } = await supabase.from("profiles").select("username,public_key").eq("id", from).maybeSingle();
       const p: CallPeer = {
         id: from,
@@ -538,9 +580,16 @@ export function useCall(profile: Profile | null) {
       peerRef.current = p;
       setPeer(p);
       openPeer(from, finish);
+      const held = early.current?.from === from ? early.current.raw : [];
+      early.current = null;
       const sdp = unseal<RTCSessionDescriptionInit>(String(payload?.sdp ?? ""));
       if (!sdp) return;
       offer.current = sdp;
+      for (const raw of held) {
+        const cand = unseal<RTCIceCandidateInit>(raw);
+        if (cand) pending.current.push(cand);
+      }
+      trace(`offer from ${p.username}, ${held.length} early ice held`);
       setWithVideo(Boolean(payload?.video));
       // Clear how the LAST call ended. Only start() did this, so an incoming
       // call rendered the previous "Call declined." / "Missed call." over a
@@ -554,9 +603,23 @@ export function useCall(profile: Profile | null) {
     // offer their closed app never heard.
     ch.on("broadcast", { event: "ready" }, ({ payload }) => {
       if (stateRef.current !== "calling" || !lastOffer.current) return;
-      if (String(payload?.from ?? "") !== peerRef.current?.id) return;
-      trace("recv ready, resending offer");
-      signal("offer", lastOffer.current);
+      const p = peerRef.current;
+      if (!p || String(payload?.from ?? "") !== p.id) return;
+      // The ICE trickled after the first offer went to an app that was closed,
+      // so it is gone. The local description has gathered every candidate
+      // since, so resend that rather than the bare first offer: without them a
+      // woken phone on mobile data often had nothing it could connect to.
+      const desc = pc.current?.localDescription;
+      const resend = desc ? { ...lastOffer.current, sdp: seal(desc) } : lastOffer.current;
+      trace(`recv ready, resending offer${desc ? " with gathered ice" : ""}`);
+      signal("offer", resend);
+      // They only just woke: give them a whole ring to pick up, not what was
+      // left of it while their app was starting.
+      if (ringTimer.current) clearTimeout(ringTimer.current);
+      ringTimer.current = setTimeout(() => {
+        endRing(p.id);
+        finish("No answer.");
+      }, RING_MS);
     });
 
     ch.on("broadcast", { event: "answer" }, async ({ payload }) => {
@@ -567,10 +630,33 @@ export function useCall(profile: Profile | null) {
       trace("recv answer");
       await conn.setRemoteDescription(sdp).catch(() => {});
       await drain(conn);
+      // They picked up. The caller kept saying "Calling…" over the ringback
+      // until media flowed, and the 35 s ring timer, counted from dialling,
+      // could hang up a call that had been answered and was still connecting.
+      if (!connected.current && stateRef.current === "calling") {
+        if (ringTimer.current) clearTimeout(ringTimer.current);
+        setState("connecting");
+        ringTimer.current = setTimeout(
+          () => finish(hasRelay.current ? "Couldn't connect." : "Couldn't connect — this network needs a TURN relay."),
+          CONNECT_MS
+        );
+      }
+    });
+
+    // Their mic and camera, as they report them.
+    ch.on("broadcast", { event: "media" }, ({ payload }) => {
+      if (String(payload?.from ?? "") !== peerRef.current?.id) return;
+      setPeerMuted(Boolean(payload?.muted));
+      setPeerCamOn(payload?.cam !== false);
     });
 
     ch.on("broadcast", { event: "ice" }, async ({ payload }) => {
-      if (String(payload?.from ?? "") !== peerRef.current?.id) return;
+      const from = String(payload?.from ?? "");
+      if (early.current?.from === from) {
+        early.current.raw.push(String(payload?.cand ?? ""));
+        return;
+      }
+      if (from !== peerRef.current?.id) return;
       const cand = unseal<RTCIceCandidateInit>(String(payload?.cand ?? ""));
       if (!cand) return;
       // Receives were never logged, so "their candidates never arrived" and
@@ -612,7 +698,7 @@ export function useCall(profile: Profile | null) {
       supabase.removeChannel(ch);
       mine.current = null;
     };
-  }, [me, signal, signalOnce, openPeer, unseal, drain, finish, cleanup, trace, answerWake]);
+  }, [me, signal, signalOnce, openPeer, seal, unseal, drain, finish, cleanup, trace, answerWake, endRing]);
 
   // Navigating into a call link while already running (a push tapped with the
   // app in the background) needs the same "ready".
@@ -678,14 +764,43 @@ export function useCall(profile: Profile | null) {
     if (!track) return;
     track.enabled = !track.enabled;
     setMuted(!track.enabled);
-  }, []);
+    sendMedia();
+  }, [sendMedia]);
 
   const toggleCam = useCallback(() => {
     const track = local.current?.getVideoTracks()[0];
     if (!track) return;
     track.enabled = !track.enabled;
     setCamOn(track.enabled);
-  }, []);
+    sendMedia();
+  }, [sendMedia]);
+
+  /** Front ↔ back camera, swapped into the call without renegotiating. */
+  const flipCam = useCallback(async () => {
+    const stream = local.current;
+    const old = stream?.getVideoTracks()[0];
+    if (!stream || !old) return;
+    // iPhones run one camera at a time: asking for the second while the first
+    // is live fails or kills the first, so let go of it before asking.
+    old.stop();
+    const get = (f: "user" | "environment") =>
+      navigator.mediaDevices
+        .getUserMedia({ video: { facingMode: f } })
+        .then((s) => s.getVideoTracks()[0])
+        .catch(() => null);
+    let to: "user" | "environment" = facing === "user" ? "environment" : "user";
+    let track = await get(to);
+    if (!track) track = await get((to = facing)); // that camera failed: get the old one back
+    stream.removeTrack(old);
+    if (track) {
+      track.enabled = old.enabled;
+      stream.addTrack(track);
+      setFacing(to);
+    } else setCamOn(false);
+    await pc.current?.getSenders().find((s) => s.track === old)?.replaceTrack(track ?? null);
+    setLocalStream(new MediaStream(stream.getTracks()));
+    sendMedia();
+  }, [facing, sendMedia]);
 
   return {
     debug,
@@ -695,6 +810,10 @@ export function useCall(profile: Profile | null) {
     withVideo,
     muted,
     camOn,
+    peerMuted,
+    peerCamOn,
+    facing,
+    canFlip,
     error,
     localStream,
     remoteStream,
@@ -705,5 +824,6 @@ export function useCall(profile: Profile | null) {
     hangup,
     toggleMute,
     toggleCam,
+    flipCam,
   };
 }
