@@ -3,6 +3,17 @@ import { supabase } from "@/lib/supabase";
 const VAPID_PUBLIC = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? "";
 const TOKEN_KEY = "ping.pushToken";
 const VOIP_KEY = "ping.voipToken";
+// Set when someone turns alerts off in Settings, so a launch doesn't quietly
+// register this device again. Signing out forgets it (it was that person's choice).
+const OFF_KEY = "ping.pushOff";
+
+export function pushOff(): boolean {
+  try {
+    return localStorage.getItem(OFF_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 // The app shells inject window.Capacitor before the page runs, so these checks
 // are synchronous and a browser never loads any Capacitor code.
@@ -58,7 +69,7 @@ export async function saveVoipToken(userId: string): Promise<void> {
   const calls = pingCalls();
   if (!calls) return;
   const save = async (token: string) => {
-    if (!token) return;
+    if (!token || pushOff()) return; // a rotated token arriving after Settings turned calls off
     const { error } = await supabase
       .from("device_tokens")
       .upsert(
@@ -171,11 +182,17 @@ export async function saveNativeToken(userId: string): Promise<{ ok: boolean; er
 // stores the subscription for the current user. Idempotent. In the apps it asks
 // for the notification permission and stores an FCM or APNs token instead.
 export async function enablePush(userId: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    localStorage.removeItem(OFF_KEY);
+  } catch {
+    /* storage blocked */
+  }
   if (nativePushSupported()) {
     const { PushNotifications } = await import("@capacitor/push-notifications");
     let { receive } = await PushNotifications.checkPermissions();
     if (receive !== "granted" && receive !== "denied") receive = (await PushNotifications.requestPermissions()).receive;
     if (receive !== "granted") return { ok: false, error: "denied" };
+    void saveVoipToken(userId); // calls ring again too (iPhone builds with CallKit)
     return saveNativeToken(userId);
   }
   if (!pushSupported()) return { ok: false, error: "unsupported" };
@@ -213,6 +230,11 @@ export async function enablePush(userId: string): Promise<{ ok: boolean; error?:
 // the session can still do so, then unsubscribes the browser. Best effort: a
 // browser that refuses never blocks signing out.
 export async function disablePush(): Promise<void> {
+  try {
+    localStorage.removeItem(OFF_KEY);
+  } catch {
+    /* storage blocked */
+  }
   if (nativePushSupported()) {
     try {
       const token = localStorage.getItem(TOKEN_KEY);
@@ -239,4 +261,23 @@ export async function disablePush(): Promise<void> {
   } catch {
     /* sign out regardless */
   }
+}
+
+/** Settings' switch: stop message alerts and call rings on this device until it's turned back on. */
+export async function turnOffPush(): Promise<void> {
+  await disablePush();
+  try {
+    localStorage.setItem(OFF_KEY, "1");
+  } catch {
+    /* storage blocked */
+  }
+}
+
+/** Whether this device gets alerts now: the app has permission and isn't switched off; a browser holds a subscription. */
+export async function pushActive(): Promise<boolean> {
+  if (pushOff()) return false;
+  if (nativePushSupported()) return (await pushPermission()) === "granted";
+  if (!pushSupported()) return false;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return !!(await reg?.pushManager.getSubscription());
 }

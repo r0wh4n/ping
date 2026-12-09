@@ -117,6 +117,8 @@ export function useDM(profile: Profile | null, friendUsername: string) {
   const [friendTyping, setFriendTyping] = useState(false);
   const [friendSeenAt, setFriendSeenAt] = useState<string | null>(null); // friend's last read of my messages
   const [friendStatus, setFriendStatus] = useState("");
+  const [friendName, setFriendName] = useState(""); // display name from their Settings
+  const [friendAvatar, setFriendAvatar] = useState<string | null>(null);
   const [clearAfter, setClearAfter] = useState(0); // seconds; 0 = off
   const [pinnedId, setPinnedId] = useState<string | null>(null); // pinned message id (shared)
   const [scheduled, setScheduled] = useState<{ id: string; text: string; at: string }[]>([]);
@@ -345,7 +347,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
     (async () => {
       const { data: fr } = await supabase
         .from("profiles")
-        .select("id,username,status,public_key")
+        .select("id,username,status,public_key,display_name,avatar")
         .eq("username", friendUsername.toLowerCase())
         .maybeSingle();
       if (cancelled) return;
@@ -357,6 +359,8 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       friendId.current = fid;
       peerPub.current = fr.public_key ? String(fr.public_key) : null;
       setFriendStatus(fr.status ? String(fr.status) : "");
+      setFriendName(fr.display_name ? String(fr.display_name) : "");
+      setFriendAvatar(fr.avatar ? String(fr.avatar) : null);
 
       // How far the friend has read my messages (for "Seen").
       const { data: fread } = await supabase
@@ -1064,6 +1068,8 @@ export function useDM(profile: Profile | null, friendUsername: string) {
     friendTyping,
     friendSeenAt,
     friendStatus,
+    friendName,
+    friendAvatar,
     clearAfter,
     pinnedId,
     scheduled,

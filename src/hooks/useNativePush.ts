@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import type { Profile } from "@/hooks/useProfile";
-import { nativePushSupported, pushPermission, saveNativeToken, saveVoipToken } from "@/lib/push";
+import { nativePushSupported, pushOff, pushPermission, saveNativeToken, saveVoipToken } from "@/lib/push";
 
 // In the apps: tapping a notification opens the chat it's about, and an install
 // that already allows alerts refreshes its token on every launch, since FCM and
@@ -32,11 +32,11 @@ export function useNativePush(profile: Profile | null) {
   // iPhone builds with CallKit: calls ring through a separate VoIP token, which
   // needs no notification permission.
   useEffect(() => {
-    if (profile?.id) void saveVoipToken(profile.id);
+    if (profile?.id && !pushOff()) void saveVoipToken(profile.id);
   }, [profile?.id]);
 
   useEffect(() => {
-    if (!profile?.id || !nativePushSupported()) return;
+    if (!profile?.id || !nativePushSupported() || pushOff()) return;
     pushPermission().then((p) => {
       if (p === "granted") saveNativeToken(profile.id);
     });

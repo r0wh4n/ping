@@ -7,8 +7,10 @@ import { useFriends } from "@/hooks/useFriends";
 import { usePresence } from "@/hooks/usePresence";
 import { supabase } from "@/lib/supabase";
 import { normalizeUsername } from "@/lib/username";
+import { avatarUrl } from "@/lib/avatar";
+import Avatar from "@/components/Avatar";
 
-type Target = { id: string; username: string; status: string };
+type Target = { id: string; username: string; status: string; name: string; avatar: string | null };
 
 export default function ProfileClient({ username }: { username: string }) {
   const uname = normalizeUsername(username);
@@ -24,14 +26,20 @@ export default function ProfileClient({ username }: { username: string }) {
     let live = true;
     supabase
       .from("profiles")
-      .select("id,username,status")
+      .select("id,username,status,display_name,avatar")
       .eq("username", uname)
       .maybeSingle()
       .then(({ data }) => {
         if (!live) return;
         setTarget(
           data
-            ? { id: String(data.id), username: String(data.username), status: data.status ? String(data.status) : "" }
+            ? {
+                id: String(data.id),
+                username: String(data.username),
+                status: data.status ? String(data.status) : "",
+                name: data.display_name ? String(data.display_name) : "",
+                avatar: data.avatar ? String(data.avatar) : null,
+              }
             : null
         );
       });
@@ -88,14 +96,14 @@ export default function ProfileClient({ username }: { username: string }) {
         ) : (
           <div className="idcard w-full max-w-md">
             <p className="label">ON PING</p>
-            <div className="mt-4 flex items-center gap-2.5">
-              <span
-                className={isOnline ? "live-dot" : "inline-block h-2 w-2 rounded-full bg-[color:var(--faint)]"}
-                title={isOnline ? "online" : "offline"}
-              />
-              <h1 className="text-2xl font-semibold tracking-tight">
-                <span className="gradient-text">@{target.username}</span>
-              </h1>
+            <div className="mt-4 flex items-center gap-3.5">
+              <Avatar name={target.name || target.username} src={avatarUrl(target.avatar)} live={isOnline} size={56} />
+              <div className="min-w-0">
+                <h1 className="truncate text-2xl font-semibold tracking-tight">
+                  <span className="gradient-text">{target.name || `@${target.username}`}</span>
+                </h1>
+                {target.name && <p className="mono truncate text-sm text-muted">@{target.username}</p>}
+              </div>
             </div>
             {target.status && <p className="mt-3 text-sm text-muted">“{target.status}”</p>}
 

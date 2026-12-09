@@ -1,5 +1,29 @@
 import Link from "next/link";
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
+
+/** Sign out, after a second tap that says so: one stray tap shouldn't drop the session. */
+export function SignOut({ onSignOut, className }: { onSignOut: () => void; className: string }) {
+  const [asking, setAsking] = useState(false);
+  if (!asking)
+    return (
+      <button onClick={() => setAsking(true)} className={className}>
+        Sign out
+      </button>
+    );
+  return (
+    <div className="flex flex-col gap-2 px-3 py-2">
+      <span className="text-muted">Sign out of Ping on this device?</span>
+      <div className="flex gap-2">
+        <button onClick={onSignOut} className="btn-ghost flex-1 justify-center whitespace-nowrap px-3 py-1.5 text-sm !border-red-500/40 text-[color:var(--danger)]">
+          Sign out
+        </button>
+        <button onClick={() => setAsking(false)} className="btn-ghost flex-1 justify-center whitespace-nowrap px-3 py-1.5 text-sm">
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
 
 /** True when Chat and Work show side by side (app/layout.tsx), so each bar names only its own half. */
 export const SplitView = createContext(false);
@@ -48,11 +72,12 @@ export default function AppTabs({
           </svg>
         </summary>
         <div className="fixed inset-0 z-30" onClick={(e) => e.currentTarget.closest("details")?.removeAttribute("open")} />
-        <div className="card absolute left-0 top-14 z-40 flex min-w-48 flex-col gap-1 p-2 text-sm">
+        <div className="card absolute left-0 top-14 z-40 flex min-w-56 flex-col gap-1 p-2 text-sm">
           <span className="mono px-3 py-2 text-muted">@{username}</span>
-          <button onClick={onSignOut} className="rounded-lg px-3 py-2 text-left transition hover:bg-white/5">
-            Sign out
-          </button>
+          <Link href="/app/settings" className="rounded-lg px-3 py-2 transition hover:bg-white/5">
+            Settings
+          </Link>
+          <SignOut onSignOut={onSignOut} className="rounded-lg px-3 py-2 text-left transition hover:bg-white/5" />
         </div>
       </details>}
       <nav className="flex gap-1 rounded-full border border-border bg-[color:var(--bg-2)] p-1">
