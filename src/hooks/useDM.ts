@@ -7,7 +7,7 @@ import { cleanText } from "@/lib/profanity";
 import { getIdentity, encryptFor, decryptFrom } from "@/lib/crypto";
 import { compressVideo } from "@/lib/compressVideo";
 import { stripPhotoMetadata } from "@/lib/stripPhoto";
-import type { Profile } from "@/hooks/useProfile";
+import { receiptsOn, type Profile } from "@/hooks/useProfile";
 
 export type Reaction = { emoji: string; mine: boolean };
 export type ReplyPreview = { fromMe: boolean; snippet: string };
@@ -33,7 +33,9 @@ export type DMsg = {
   openedAt?: string | null; // when the recipient first opened it
   views?: number; // 0=unopened, 1=viewed (replay allowed), 2=consumed
   saved?: boolean; // saved to chat → renders inline permanently for both
+  edited?: boolean; // the sender changed the text after sending
 };
+
 type Status = "loading" | "ready" | "notfound";
 
 const PRUNE_EVERY_MS = 30_000;
@@ -125,6 +127,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
 
   const friendId = useRef<string | null>(null);
   const peerPub = useRef<string | null>(null); // friend's public key (b64), for E2E
+  const receipts = useRef(true); // mine: off means I neither send nor see "Seen"
   const channel = useRef<RealtimeChannel | null>(null);
   const clearAfterRef = useRef(0);
   const typingSent = useRef(0);
@@ -187,6 +190,13 @@ export function useDM(profile: Profile | null, friendUsername: string) {
     },
     [signPath]
   );
+
+  // Seal a body for the friend: ciphertext when both of us have keys.
+  const sealBody = useCallback((body: string): { stored: string; enc: boolean } => {
+    const id = getIdentity();
+    const pub = peerPub.current;
+    return id && pub ? { stored: encryptFor(body, pub, id.sec), enc: true } : { stored: body, enc: false };
+  }, []);
 
   // Decrypt an encrypted body with my identity + the friend's public key.
   const decodeBody = useCallback((raw: string, enc?: boolean): string => {
@@ -253,7 +263,13 @@ export function useDM(profile: Profile | null, friendUsername: string) {
         .is("expire_at", null);
       setMessages((list) => list.map((m) => (!m.mine && !m.expireAt ? { ...m, expireAt } : m)));
     }
-    channel.current?.send({ type: "broadcast", event: "seen", payload: { sender: me, at: now, expireAt } });
+    // With receipts off the friend still gets expireAt (a disappearing timer
+    // has to run on both sides) but not when I read.
+    channel.current?.send({
+      type: "broadcast",
+      event: "seen",
+      payload: { sender: me, at: receipts.current ? now : undefined, expireAt },
+    });
   }, [me]);
 
   // Append an incoming message row (from the fast Broadcast path OR the reliable
@@ -274,6 +290,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       opened_at?: string | null;
       views?: number | null;
       expire_at?: string | null;
+      edited_at?: string | null;
       reply_to?: string | null;
       created_at: string;
       reply?: { id?: string } | null;
@@ -296,6 +313,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
                 body: text,
                 created_at: String(r.created_at),
                 expireAt: r.expire_at ?? null,
+                edited: Boolean(r.edited_at),
                 ...media,
                 reply: replyFromParent(parent),
                 reactions: [],
@@ -318,7 +336,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
     const last = msgsRef.current[msgsRef.current.length - 1]?.created_at;
     let q = supabase
       .from("messages")
-      .select("id,sender,recipient,body,enc,image_path,audio_path,video_path,audio_secs,ephemeral,saved,opened_at,views,expire_at,reply_to,created_at")
+      .select("id,sender,recipient,body,enc,image_path,audio_path,video_path,audio_secs,ephemeral,saved,opened_at,views,expire_at,edited_at,reply_to,created_at")
       .or(pairFilter())
       .order("created_at", { ascending: true })
       .limit(100);
@@ -358,6 +376,8 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       const fid = String(fr.id);
       friendId.current = fid;
       peerPub.current = fr.public_key ? String(fr.public_key) : null;
+      receipts.current = await receiptsOn(me);
+      if (cancelled) return;
       setFriendStatus(fr.status ? String(fr.status) : "");
       setFriendName(fr.display_name ? String(fr.display_name) : "");
       setFriendAvatar(fr.avatar ? String(fr.avatar) : null);
@@ -387,7 +407,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
 
       const { data: hist } = await supabase
         .from("messages")
-        .select("id,sender,recipient,body,enc,image_path,audio_path,video_path,audio_secs,ephemeral,saved,opened_at,views,expire_at,reply_to,created_at")
+        .select("id,sender,recipient,body,enc,image_path,audio_path,video_path,audio_secs,ephemeral,saved,opened_at,views,expire_at,edited_at,reply_to,created_at")
         .or(pairFilter())
         .order("created_at", { ascending: true })
         .limit(300);
@@ -426,6 +446,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
             body: cleanText(decoded.get(String(m.id)) ?? ""),
             created_at: String(m.created_at),
             expireAt: m.expire_at ?? null,
+            edited: Boolean(m.edited_at),
             ...media[i],
             reply: parent
               ? {
@@ -457,12 +478,13 @@ export function useDM(profile: Profile | null, friendUsername: string) {
           }
         )
         .on("broadcast", { event: "seen" }, ({ payload }) => {
-          if (payload?.sender === me || !payload?.at) return;
-          setFriendSeenAt(String(payload.at));
+          if (payload?.sender === me) return;
+          // No `at` means the friend has read receipts off.
+          if (payload?.at && receipts.current) setFriendSeenAt(String(payload.at));
           // The recipient just started the disappear-timer on my messages they
           // saw; mirror the same expire_at locally so my view expires in sync.
           if (payload?.expireAt) {
-            const seenMs = new Date(String(payload.at)).getTime();
+            const seenMs = payload?.at ? new Date(String(payload.at)).getTime() : Date.now();
             setMessages((list) =>
               list.map((m) =>
                 m.mine && !m.expireAt && new Date(m.created_at).getTime() <= seenMs
@@ -516,6 +538,16 @@ export function useDM(profile: Profile | null, friendUsername: string) {
         })
         .on("broadcast", { event: "typing" }, ({ payload }) => {
           if (payload?.sender !== me) setFriendTyping(Boolean(payload?.typing));
+        })
+        // The friend fixed a message. Its new text is read from the database,
+        // where only its sender could have changed it, not from the broadcast.
+        .on("broadcast", { event: "edit" }, async ({ payload }) => {
+          const id = String(payload?.id ?? "");
+          if (!id || payload?.sender === me) return;
+          const { data: row } = await supabase.from("messages").select("body,enc,edited_at").eq("id", id).maybeSingle();
+          if (!row?.edited_at) return;
+          const text = cleanText(decodeBody(String(row.body ?? ""), Boolean(row.enc)));
+          setMessages((list) => list.map((m) => (m.id === id ? { ...m, body: text, edited: true } : m)));
         })
         .on("broadcast", { event: "cleared" }, () => setMessages([]))
         .on("broadcast", { event: "del" }, ({ payload }) => {
@@ -590,10 +622,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       const body = text.trim();
       if (!body || !me || !friendId.current) return;
       const meta = replyMeta(replyToId);
-      const id = getIdentity();
-      const pub = peerPub.current;
-      const canEnc = !!(id && pub);
-      const stored = canEnc ? encryptFor(body, pub as string, id!.sec) : body; // ciphertext when both keyed
+      const { stored, enc: canEnc } = sealBody(body);
       const { data, error } = await supabase
         .from("messages")
         .insert({ sender: me, recipient: friendId.current, body: stored, enc: canEnc, reply_to: replyToId ?? null })
@@ -626,7 +655,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       });
       nudgeUnread();
     },
-    [me, replyMeta, nudgeUnread]
+    [me, replyMeta, nudgeUnread, sealBody]
   );
 
   // Photo or video, from the same picker. Video lands in video_path and is
@@ -989,10 +1018,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       const when = new Date(whenISO);
       if (isNaN(when.getTime()) || when.getTime() < Date.now() + 45_000)
         return { ok: false, error: "Pick a time at least a minute from now." };
-      const idn = getIdentity();
-      const pub = peerPub.current;
-      const canEnc = !!(idn && pub);
-      const stored = canEnc ? encryptFor(body, pub as string, idn!.sec) : body;
+      const { stored, enc: canEnc } = sealBody(body);
       const { error } = await supabase.from("scheduled_messages").insert({
         sender: me,
         recipient: friendId.current,
@@ -1005,13 +1031,34 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       loadScheduled();
       return { ok: true };
     },
-    [me, loadScheduled]
+    [me, loadScheduled, sealBody]
   );
 
   const cancelScheduled = useCallback(async (id: string) => {
     await supabase.from("scheduled_messages").delete().eq("id", id);
     setScheduled((s) => s.filter((x) => x.id !== id));
   }, []);
+
+  // Fix one of your own texts, sealed like a new one. The database allows it
+  // for 15 minutes and stamps edited_at, so the friend sees "edited".
+  const editMessage = useCallback(
+    async (id: string, text: string): Promise<{ ok: boolean; error?: string }> => {
+      const body = text.trim();
+      if (!body || !me) return { ok: false, error: "Not ready." };
+      const { stored, enc } = sealBody(body);
+      const { data, error } = await supabase
+        .from("messages")
+        .update({ body: stored, enc })
+        .eq("id", id)
+        .select("edited_at")
+        .maybeSingle();
+      if (error || !data) return { ok: false, error: error?.message ?? "Couldn't edit that message." };
+      setMessages((list) => list.map((m) => (m.id === id ? { ...m, body: cleanText(body), edited: true } : m)));
+      channel.current?.send({ type: "broadcast", event: "edit", payload: { id, sender: me } });
+      return { ok: true };
+    },
+    [me, sealBody]
+  );
 
   // Delete one of your own messages for everyone (RLS lets the sender delete).
   const deleteMessage = useCallback(
@@ -1088,6 +1135,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
     loadScheduled,
     clearChat,
     deleteMessage,
+    editMessage,
     blockUser,
     reportUser,
   };

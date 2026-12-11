@@ -9,3 +9,7 @@ export function fmtTime(iso: string): string {
   if (d.toDateString() === yest.toDateString()) return `Yesterday · ${time}`;
   return `${d.toLocaleDateString([], { month: "short", day: "numeric" })} · ${time}`;
 }
+
+// A text can be fixed for 15 minutes after it was sent. The database enforces
+// this (guard_message_update); here it only decides whether to offer "Edit".
+export const stillEditable = (iso: string) => Date.now() - new Date(iso).getTime() < 15 * 60 * 1000;

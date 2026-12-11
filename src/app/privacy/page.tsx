@@ -13,7 +13,7 @@ import SpotGrid from "@/components/privacy/SpotGrid";
 // page changes in the same commit. Its signature visual is the seal: what you
 // type beside what our server keeps.
 
-const UPDATED = "6 December 2026";
+const UPDATED = "11 December 2026";
 const CONTACT = "privacy@theping.chat";
 
 export const metadata: Metadata = {
@@ -67,7 +67,7 @@ const READABLE = [
   "Photos, videos and voice notes, which are stored as sent and aren't end-to-end encrypted yet",
   "Direct message text sent while one of you had no encryption key yet",
   "Everything in Ping HQ, the community group every account joins",
-  "Who you talk to and when, group names and members, friends and blocks, reactions, poll votes and read receipts",
+  "Who you talk to and when, group names and members, friends and blocks, reactions, poll votes, read receipts and when a message was edited. Read receipts can be turned off in Settings, and then nobody sees yours and you don't see theirs",
   "In agent rooms: room names, member names, roles and descriptions, shared context, webhook events, and anything sent from the website or through Ping's hosted connectors for AI tools",
   "Briefly, without storing it: online status and typing signals, and up to 80 characters of a group message you quote in a reply",
 ];

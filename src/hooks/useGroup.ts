@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { cleanText } from "@/lib/profanity";
-import type { Profile } from "@/hooks/useProfile";
+import { receiptsOn, type Profile } from "@/hooks/useProfile";
 import type { Reaction } from "@/hooks/useDM";
 import { encryptGroup, decryptGroup, epochOf } from "@/lib/crypto";
-import { ensureGroupKeys, type GroupKeys } from "@/lib/groupKeys";
+import { ensureGroupKeys, PING_HQ, type GroupKeys } from "@/lib/groupKeys";
 
 export type GMsg = {
   id: string;
@@ -18,6 +18,7 @@ export type GMsg = {
   reply?: { author: string; snippet: string } | null;
   reactions: Reaction[];
   pollId?: string | null;
+  edited?: boolean; // the sender changed the text after sending
 };
 type Status = "loading" | "ready" | "denied";
 
@@ -53,6 +54,13 @@ export function useGroup(profile: Profile | null, groupId: string) {
   const typingSent = useRef(0);
   const typingClear = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gkeys = useRef<GroupKeys | null>(null); // per-epoch group keys, null = plaintext group
+  // Who has read up to when, by member id, with their handle. Only filled
+  // while my own read receipts are on, and never in Ping HQ, where a "seen by"
+  // list would show every account in the app who is active. Someone who has
+  // left the group has no handle here and is not counted.
+  const [reads, setReads] = useState<Record<string, { at: string; name?: string }>>({});
+  const receipts = useRef(true);
+  const shareReads = groupId !== PING_HQ;
   useEffect(() => {
     msgsRef.current = messages;
   }, [messages]);
@@ -65,6 +73,25 @@ export function useGroup(profile: Profile | null, groupId: string) {
     if (!enc) return raw;
     return decryptGroup(raw, gkeys.current?.keys.get(epochOf(raw))) || "\u{1F512} Encrypted";
   }, []);
+
+  // Seal a body with the current group key; plaintext only in an unkeyed group.
+  const seal = useCallback((body: string): { stored: string; enc: boolean } => {
+    const ep = gkeys.current?.current ?? null;
+    const k = ep === null ? null : gkeys.current!.keys.get(ep);
+    return k ? { stored: encryptGroup(body, k, ep!), enc: true } : { stored: body, enc: false };
+  }, []);
+
+  // Record that I've read the group up to now, and tell the room live. The
+  // row is kept even with receipts off (unread badges can use it); the policy
+  // on group_reads hides it from everyone else then, and nothing is broadcast.
+  // ponytail: one upsert per message that arrives while the group is open;
+  // throttle it if busy rooms make that noticeable.
+  const markRead = useCallback(async () => {
+    if (!me || !shareReads) return;
+    const at = new Date().toISOString();
+    await supabase.from("group_reads").upsert({ group_id: groupId, user_id: me, last_read: at }, { onConflict: "group_id,user_id" });
+    if (receipts.current) channel.current?.send({ type: "broadcast", event: "seen", payload: { sender: me, at } });
+  }, [me, groupId, shareReads]);
 
   useEffect(() => {
     if (!me || !groupId) return;
@@ -94,7 +121,7 @@ export function useGroup(profile: Profile | null, groupId: string) {
 
       const { data: hist } = await supabase
         .from("messages")
-        .select("id,sender,body,reply_to,created_at,poll_id,enc")
+        .select("id,sender,body,reply_to,created_at,poll_id,enc,edited_at")
         .eq("group_id", groupId)
         .order("created_at", { ascending: true })
         .limit(300);
@@ -134,10 +161,20 @@ export function useGroup(profile: Profile | null, groupId: string) {
               : null,
             reactions: reactMap.get(String(m.id)) ?? [],
             pollId: m.poll_id ? String(m.poll_id) : null,
+            edited: Boolean(m.edited_at),
           };
         })
       );
       setStatus("ready");
+
+      receipts.current = await receiptsOn(me);
+      if (shareReads && receipts.current) {
+        const { data: rr } = await supabase.from("group_reads").select("user_id,last_read").eq("group_id", groupId);
+        if (cancelled) return;
+        setReads(
+          Object.fromEntries((rr ?? []).map((r) => [String(r.user_id), { at: String(r.last_read), name: names.current[String(r.user_id)] }]))
+        );
+      }
 
       const ch = supabase.channel(`group:${groupId}`, { config: { presence: { key: me } } });
       ch.on("broadcast", { event: "msg" }, ({ payload }) => {
@@ -156,7 +193,23 @@ export function useGroup(profile: Profile | null, groupId: string) {
             pollId: payload?.pollId ?? null,
           },
         ]);
+        if (document.visibilityState === "visible") markRead();
       })
+        .on("broadcast", { event: "seen" }, ({ payload }) => {
+          if (payload?.sender === me || !payload?.at || !receipts.current) return;
+          const id = String(payload.sender);
+          setReads((r) => ({ ...r, [id]: { at: String(payload.at), name: names.current[id] } }));
+        })
+        // Someone fixed a message. The new text comes from the database, where
+        // only its sender could change it, not from the broadcast.
+        .on("broadcast", { event: "edit" }, async ({ payload }) => {
+          const id = String(payload?.id ?? "");
+          if (!id || payload?.sender === me) return;
+          const { data: row } = await supabase.from("messages").select("body,enc,edited_at").eq("id", id).maybeSingle();
+          if (!row?.edited_at) return;
+          const text = cleanText(plain(String(row.body ?? ""), Boolean(row.enc)));
+          setMessages((list) => list.map((m) => (m.id === id ? { ...m, body: text, edited: true } : m)));
+        })
         .on("broadcast", { event: "react" }, ({ payload }) => {
           if (payload?.sender === me) return;
           const emoji = payload?.emoji ? String(payload.emoji) : null;
@@ -174,7 +227,10 @@ export function useGroup(profile: Profile | null, groupId: string) {
         })
         .on("presence", { event: "sync" }, () => setOnlineCount(Object.keys(ch.presenceState()).length))
         .subscribe((s) => {
-          if (s === "SUBSCRIBED") ch.track({ id: me });
+          if (s === "SUBSCRIBED") {
+            ch.track({ id: me });
+            markRead();
+          }
         });
       channel.current = ch;
     })();
@@ -186,7 +242,24 @@ export function useGroup(profile: Profile | null, groupId: string) {
         channel.current = null;
       }
     };
-  }, [me, groupId, label, plain]);
+  }, [me, groupId, label, plain, markRead, shareReads]);
+
+  // Coming back to the tab counts as reading what arrived meanwhile.
+  useEffect(() => {
+    const onVisible = () => document.visibilityState === "visible" && markRead();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [markRead]);
+
+  // The members, other than me, who have read up to my latest message.
+  const seenBy = useMemo(() => {
+    const last = messages[messages.length - 1];
+    if (!last?.mine) return [];
+    const at = new Date(last.created_at).getTime();
+    return Object.entries(reads)
+      .filter(([id, r]) => id !== me && r.name && new Date(r.at).getTime() >= at)
+      .map(([, r]) => r.name as string);
+  }, [messages, reads, me]);
 
   const send = useCallback(
     async (text: string, replyToId?: string | null) => {
@@ -196,12 +269,10 @@ export function useGroup(profile: Profile | null, groupId: string) {
       const reply = parent
         ? { author: parent.mine ? "You" : `@${parent.senderName}`, snippet: parent.body.slice(0, 80) }
         : null;
-      const ep = gkeys.current?.current ?? null;
-      const k = ep === null ? null : gkeys.current!.keys.get(ep);
-      const stored = k ? encryptGroup(body, k, ep!) : body; // ciphertext once the group is keyed
+      const { stored, enc } = seal(body); // ciphertext once the group is keyed
       const { data, error } = await supabase
         .from("messages")
-        .insert({ sender: me, group_id: groupId, body: stored, enc: Boolean(k), reply_to: replyToId ?? null })
+        .insert({ sender: me, group_id: groupId, body: stored, enc, reply_to: replyToId ?? null })
         .select()
         .single();
       if (error || !data) return;
@@ -223,10 +294,10 @@ export function useGroup(profile: Profile | null, groupId: string) {
         event: "msg",
         // The broadcast carries the same ciphertext — Realtime relays it, it
         // does not get to read it.
-        payload: { id: data.id, sender: me, body: stored, enc: Boolean(k), created_at: data.created_at, reply },
+        payload: { id: data.id, sender: me, body: stored, enc, created_at: data.created_at, reply },
       });
     },
-    [me, groupId]
+    [me, groupId, seal]
   );
 
   const createPoll = useCallback(
@@ -315,6 +386,27 @@ export function useGroup(profile: Profile | null, groupId: string) {
     return !error;
   }, [me, groupId]);
 
+  // Fix one of your own texts, sealed with the current group key. The database
+  // allows it for 15 minutes and stamps edited_at, so everyone sees "edited".
+  const editMessage = useCallback(
+    async (id: string, text: string): Promise<{ ok: boolean; error?: string }> => {
+      const body = text.trim();
+      if (!body || !me) return { ok: false, error: "Not ready." };
+      const { stored, enc } = seal(body);
+      const { data, error } = await supabase
+        .from("messages")
+        .update({ body: stored, enc })
+        .eq("id", id)
+        .select("edited_at")
+        .maybeSingle();
+      if (error || !data) return { ok: false, error: error?.message ?? "Couldn't edit that message." };
+      setMessages((list) => list.map((m) => (m.id === id ? { ...m, body: cleanText(body), edited: true } : m)));
+      channel.current?.send({ type: "broadcast", event: "edit", payload: { id, sender: me } });
+      return { ok: true };
+    },
+    [me, seal]
+  );
+
   // Delete one of your own group messages for everyone (RLS: sender only).
   const deleteMessage = useCallback(
     async (id: string) => {
@@ -326,5 +418,5 @@ export function useGroup(profile: Profile | null, groupId: string) {
     [me]
   );
 
-  return { status, name, memberCount, onlineCount, typingName, messages, groupKeys, send, createPoll, react, setTyping, leave, deleteMessage };
+  return { status, name, memberCount, onlineCount, typingName, messages, groupKeys, seenBy, send, createPoll, react, setTyping, leave, deleteMessage, editMessage };
 }
