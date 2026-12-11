@@ -46,14 +46,17 @@ function Settings({
   const [profileNote, setProfileNote] = useState<string | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoErr, setPhotoErr] = useState<string | null>(null);
+  const [receipts, setReceipts] = useState<boolean | null>(null); // null while loading
+  const [receiptsErr, setReceiptsErr] = useState<string | null>(null);
 
   useEffect(() => {
     supabase
       .from("profiles")
-      .select("display_name,status,avatar")
+      .select("display_name,status,avatar,read_receipts")
       .eq("id", profile.id)
       .maybeSingle()
       .then(({ data }) => {
+        setReceipts(data?.read_receipts !== false);
         const n = data?.display_name ? String(data.display_name) : "";
         const s = data?.status ? String(data.status) : "";
         setSaved({ name: n, status: s });
@@ -62,6 +65,19 @@ function Settings({
         setAvatar(data?.avatar ? String(data.avatar) : null);
       });
   }, [profile.id]);
+
+  // Account-wide, so it follows you to every device. Off works both ways.
+  const toggleReceipts = async () => {
+    if (receipts === null) return;
+    const next = !receipts;
+    setReceipts(next);
+    setReceiptsErr(null);
+    const { error } = await supabase.from("profiles").update({ read_receipts: next }).eq("id", profile.id);
+    if (error) {
+      setReceipts(!next);
+      setReceiptsErr("Couldn't save. Try again.");
+    }
+  };
 
   const dirty = name.trim() !== saved.name || status.trim() !== saved.status;
   const saveProfile = async () => {
@@ -359,6 +375,32 @@ function Settings({
           <p className="mt-4 text-sm text-muted">
             Only friends can message or call you, and your messages are end-to-end encrypted.
           </p>
+          <div className="mt-5 flex items-center justify-between gap-4">
+            <span className="min-w-0">
+              <span className="block">Read receipts</span>
+              <span className="block text-sm text-muted">
+                Show &quot;Seen&quot; when you&apos;ve read a message. Turn off and you won&apos;t see anyone else&apos;s either.
+              </span>
+            </span>
+            {receipts !== null && (
+              <button
+                role="switch"
+                aria-checked={receipts}
+                aria-label="Read receipts"
+                onClick={toggleReceipts}
+                className={`relative h-7 w-12 shrink-0 rounded-full border transition ${
+                  receipts ? "border-white bg-white" : "border-[color:var(--border-strong)] bg-[color:var(--bg-2)]"
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 h-[22px] w-[22px] rounded-full transition-all ${
+                    receipts ? "left-[22px] bg-black" : "left-0.5 bg-[color:var(--muted)]"
+                  }`}
+                />
+              </button>
+            )}
+          </div>
+          {receiptsErr && <p className="mt-2 text-sm text-[color:var(--danger)]">{receiptsErr}</p>}
           <p className="mt-5 text-sm">Blocked</p>
           {blocked === null ? (
             <p className="mt-2 text-sm text-[color:var(--faint)]">…</p>

@@ -9,7 +9,7 @@ import Avatar from "@/components/Avatar";
 import { avatarUrl } from "@/lib/avatar";
 import { useProfile } from "@/hooks/useProfile";
 import { useDM, type DMsg } from "@/hooks/useDM";
-import { fmtTime } from "@/lib/time";
+import { fmtTime, stillEditable } from "@/lib/time";
 import Markdown from "@/components/Markdown";
 import { isSaved, toggleSave } from "@/lib/saved";
 import { useCallUI } from "@/components/CallOverlay";
@@ -101,6 +101,7 @@ export default function DMPage() {
     loadScheduled,
     clearChat,
     deleteMessage,
+    editMessage,
     blockUser,
     reportUser,
   } = useDM(profile, handle);
@@ -111,6 +112,7 @@ export default function DMPage() {
   const [trayOpen, setTrayOpen] = useState(false);
   const [activeMsg, setActiveMsg] = useState<string | null>(null);
   const [replyTo, setReplyTo] = useState<DMsg | null>(null);
+  const [editing, setEditing] = useState<DMsg | null>(null); // my text being fixed in the composer
   const [uploading, setUploading] = useState(false);
   const [prep, setPrep] = useState<number | null>(null); // video compression, 0-100
   const [imgErr, setImgErr] = useState<string | null>(null);
@@ -260,11 +262,32 @@ export default function DMPage() {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: "smooth" });
   }, [messages, friendTyping]);
 
-  const onSend = () => {
+  const onSend = async () => {
     if (!draft.trim()) return;
+    if (editing) {
+      if (draft.trim() !== editing.body) {
+        const res = await editMessage(editing.id, draft);
+        if (!res.ok) return setImgErr(res.error ?? "Couldn't edit that message.");
+      }
+      setEditing(null);
+      setDraft("");
+      return;
+    }
     send(draft, replyTo?.id);
     setDraft("");
     setReplyTo(null);
+  };
+
+  const startEdit = (m: DMsg) => {
+    setEditing(m);
+    setReplyTo(null);
+    setImgErr(null);
+    setDraft(m.body);
+    boxRef.current?.focus();
+  };
+  const cancelEdit = () => {
+    setEditing(null);
+    setDraft("");
   };
 
   const onPickMedia = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -695,10 +718,17 @@ export default function DMPage() {
               </div>
             )}
 
+            {m.edited && activeMsg !== m.id && (
+              <span className={`mono mt-0.5 px-1 text-[10px] text-[color:var(--faint)] ${m.mine ? "self-end" : "self-start"}`}>
+                edited
+              </span>
+            )}
+
             {/* timestamp — shown when the bubble is tapped */}
             {activeMsg === m.id && (
               <span className={`mono mt-1 text-[10px] text-[color:var(--faint)] ${m.mine ? "self-end" : "self-start"}`}>
                 {m.mine ? "Sent" : "Received"} · {fmtTime(m.created_at)}
+                {m.edited ? " · edited" : ""}
               </span>
             )}
 
@@ -724,6 +754,7 @@ export default function DMPage() {
                 <span className="mx-1 h-4 w-px bg-[color:var(--border-strong)]" />
                 <button
                   onClick={() => {
+                    if (editing) cancelEdit();
                     setReplyTo(m);
                     setActiveMsg(null);
                   }}
@@ -769,6 +800,26 @@ export default function DMPage() {
                     </button>
                   </>
                 )}
+                {m.mine &&
+                  m.body &&
+                  !m.ephemeral &&
+                  !m.image &&
+                  !m.video &&
+                  !m.audio &&
+                  stillEditable(m.created_at) && (
+                    <>
+                      <span className="mx-1 h-4 w-px bg-[color:var(--border-strong)]" />
+                      <button
+                        onClick={() => {
+                          startEdit(m);
+                          setActiveMsg(null);
+                        }}
+                        className="px-2 text-xs text-muted transition hover:text-text"
+                      >
+                        Edit
+                      </button>
+                    </>
+                  )}
                 {m.mine && (
                   <>
                     <span className="mx-1 h-4 w-px bg-[color:var(--border-strong)]" />
@@ -805,6 +856,18 @@ export default function DMPage() {
           </div>
         )}
       </div>
+
+      {/* edit chip */}
+      {editing && (
+        <div className="flex items-center justify-between border-t border-border px-4 py-2 text-xs">
+          <span className="min-w-0 truncate text-muted">
+            Editing: <span className="text-[color:var(--faint)]">{editing.body}</span>
+          </span>
+          <button onClick={cancelEdit} aria-label="Cancel editing" className="ml-3 shrink-0 text-muted hover:text-text">
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* reply chip */}
       {replyTo && (
@@ -850,7 +913,7 @@ export default function DMPage() {
                 {schedErr && <p className="mt-2 text-xs text-[color:var(--danger)]">{schedErr}</p>}
                 <div className="mt-2 flex justify-end gap-2">
                   <button onClick={() => setSchedOpen(false)} className="btn-ghost px-3 py-1.5 text-xs">Cancel</button>
-                  <button onClick={doSchedule} disabled={!draft.trim() || !schedAt} className="btn px-3 py-1.5 text-xs disabled:opacity-40">Schedule</button>
+                  <button onClick={doSchedule} disabled={!draft.trim() || !schedAt || !!editing} className="btn px-3 py-1.5 text-xs disabled:opacity-40">Schedule</button>
                 </div>
                 <p className="mt-2 text-[11px] text-[color:var(--faint)]">Encrypted now, delivered at the set time — even if you&apos;re offline.</p>
               </div>

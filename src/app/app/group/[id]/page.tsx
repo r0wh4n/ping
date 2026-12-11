@@ -7,7 +7,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useProfile } from "@/hooks/useProfile";
 import { useGroup, type GMsg } from "@/hooks/useGroup";
-import { fmtTime } from "@/lib/time";
+import { fmtTime, stillEditable } from "@/lib/time";
 import Markdown from "@/components/Markdown";
 import Poll from "@/components/Poll";
 
@@ -18,12 +18,14 @@ export default function GroupPage() {
   const router = useRouter();
   const gid = String(params.id ?? "");
   const { profile, ready } = useProfile();
-  const { status, name, memberCount, onlineCount, typingName, messages, groupKeys, send, createPoll, react, setTyping, leave, deleteMessage } =
+  const { status, name, memberCount, onlineCount, typingName, messages, groupKeys, seenBy, send, createPoll, react, setTyping, leave, deleteMessage, editMessage } =
     useGroup(profile, gid);
 
   const [draft, setDraft] = useState("");
   const [activeMsg, setActiveMsg] = useState<string | null>(null);
   const [replyTo, setReplyTo] = useState<GMsg | null>(null);
+  const [editing, setEditing] = useState<GMsg | null>(null); // my text being fixed in the composer
+  const [editErr, setEditErr] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -61,11 +63,32 @@ export default function GroupPage() {
     if (boxRef.current) grow(boxRef.current);
   }, [draft]);
 
-  const onSend = () => {
+  const onSend = async () => {
     if (!draft.trim()) return;
+    if (editing) {
+      if (draft.trim() !== editing.body) {
+        const res = await editMessage(editing.id, draft);
+        if (!res.ok) return setEditErr(res.error ?? "Couldn't edit that message.");
+      }
+      setEditing(null);
+      setDraft("");
+      return;
+    }
     send(draft, replyTo?.id);
     setDraft("");
     setReplyTo(null);
+  };
+  const startEdit = (m: GMsg) => {
+    setEditing(m);
+    setReplyTo(null);
+    setEditErr(null);
+    setDraft(m.body);
+    boxRef.current?.focus();
+  };
+  const cancelEdit = () => {
+    setEditing(null);
+    setEditErr(null);
+    setDraft("");
   };
   const onLeave = async () => {
     if (!window.confirm(`Leave "${name}"? You'll stop receiving its messages.`)) return;
@@ -172,9 +195,16 @@ export default function GroupPage() {
               </div>
             )}
 
+            {m.edited && activeMsg !== m.id && (
+              <span className={`mono mt-0.5 px-1 text-[10px] text-[color:var(--faint)] ${m.mine ? "self-end" : "self-start"}`}>
+                edited
+              </span>
+            )}
+
             {activeMsg === m.id && (
               <span className={`mono mt-1 text-[10px] text-[color:var(--faint)] ${m.mine ? "self-end" : "self-start"}`}>
                 {m.mine ? "Sent" : `@${m.senderName}`} · {fmtTime(m.created_at)}
+                {m.edited ? " · edited" : ""}
               </span>
             )}
 
@@ -199,6 +229,7 @@ export default function GroupPage() {
                 <span className="mx-1 h-4 w-px bg-[color:var(--border-strong)]" />
                 <button
                   onClick={() => {
+                    if (editing) cancelEdit();
                     setReplyTo(m);
                     setActiveMsg(null);
                   }}
@@ -206,6 +237,20 @@ export default function GroupPage() {
                 >
                   Reply
                 </button>
+                {m.mine && !m.pollId && stillEditable(m.created_at) && (
+                  <>
+                    <span className="mx-1 h-4 w-px bg-[color:var(--border-strong)]" />
+                    <button
+                      onClick={() => {
+                        startEdit(m);
+                        setActiveMsg(null);
+                      }}
+                      className="px-2 text-xs text-muted transition hover:text-text"
+                    >
+                      Edit
+                    </button>
+                  </>
+                )}
                 {m.mine && (
                   <>
                     <span className="mx-1 h-4 w-px bg-[color:var(--border-strong)]" />
@@ -225,6 +270,14 @@ export default function GroupPage() {
           </div>
         ))}
 
+        {seenBy.length > 0 && (
+          <span className="mono self-end pr-1 text-[10px] text-[color:var(--faint)]">
+            {seenBy.length >= memberCount - 1
+              ? "Seen by everyone"
+              : `Seen by ${seenBy.slice(0, 3).map((n) => `@${n}`).join(", ")}${seenBy.length > 3 ? ` +${seenBy.length - 3}` : ""}`}
+          </span>
+        )}
+
         {typingName && (
           <div className="msg-in self-start rounded-2xl border border-border bg-[color:var(--panel)] px-4 py-3">
             <span className="typing-dots flex gap-1">
@@ -233,6 +286,18 @@ export default function GroupPage() {
           </div>
         )}
       </div>
+
+      {editing && (
+        <div className="flex items-center justify-between border-t border-border px-4 py-2 text-xs">
+          <span className="min-w-0 truncate text-muted">
+            Editing: <span className="text-[color:var(--faint)]">{editing.body}</span>
+          </span>
+          <button onClick={cancelEdit} aria-label="Cancel editing" className="ml-3 shrink-0 text-muted hover:text-text">
+            ✕
+          </button>
+        </div>
+      )}
+      {editErr && <p className="border-t border-border px-4 py-2 text-xs text-[color:var(--danger)]">{editErr}</p>}
 
       {replyTo && (
         <div className="flex items-center justify-between border-t border-border px-4 py-2 text-xs">

@@ -20,6 +20,14 @@ import { disablePush } from "@/lib/push";
 
 export type Profile = { id: string; username: string };
 
+// Read receipts are on unless this account turned them off in Settings. Read
+// fresh by each thread rather than kept on Profile, so the switch applies the
+// next time a chat opens.
+export async function receiptsOn(userId: string): Promise<boolean> {
+  const { data } = await supabase.from("profiles").select("read_receipts").eq("id", userId).maybeSingle();
+  return data?.read_receipts !== false;
+}
+
 type Result = { ok: boolean; error?: string };
 
 // Usernames are the login identity; we map them to an internal email address
