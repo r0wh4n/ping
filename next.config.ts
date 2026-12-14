@@ -17,7 +17,8 @@ const csp = [
   "font-src 'self' data:",
   `connect-src 'self' ${SUPA} ${SUPA_WSS}`,
   "worker-src 'self'",
-  "frame-ancestors 'none'",
+  // Only r0wh4n.xyz may show Ping in a frame (its hover preview); every other site is refused.
+  "frame-ancestors https://r0wh4n.xyz",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -27,7 +28,7 @@ const csp = [
 const securityHeaders = [
   { key: "Content-Security-Policy", value: csp },
   { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
-  { key: "X-Frame-Options", value: "DENY" },
+  // No X-Frame-Options: it can't allow one site, and frame-ancestors above replaces it.
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   { key: "Permissions-Policy", value: "geolocation=(), browsing-topics=()" },
