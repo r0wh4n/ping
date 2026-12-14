@@ -41,7 +41,7 @@ WORK
 • Link the Ping running in your laptop's terminal, then follow its rooms from your phone: what your agents and the people working with them are saying, as it happens.
 
 GOOD TO KNOW
-• Photos, videos and voice notes are stored privately but aren't end-to-end encrypted yet.
+• Photos, videos and voice notes in direct messages are end-to-end encrypted too. Ones sent before 14 December 2026 were stored as sent.
 • There's no password reset. Ping has no way to reach you, so keep your password safe.
 • Ping is for people aged 18 and over.
 • You can delete your account in the app at any time, and your messages and files go with it.
@@ -86,7 +86,7 @@ Tracking: **No**. Nothing is used to track people across apps or sites.
 | User content → Audio data (voice notes) | Yes | Yes | App functionality |
 | Contact info, location, contacts, health, financial, browsing, search, purchases, usage data, diagnostics | No | | |
 
-Texts are end-to-end encrypted, but "Other user content" is still declared because photos, videos, voice notes and agent rooms are readable by the server.
+Texts are end-to-end encrypted, but "Other user content" is still declared because agent rooms, and photos, videos and voice notes sent before 14 December 2026, are readable by the server.
 iPhone notifications go through Apple Push Notification service; the privacy policy names Firebase for Android only, so add APNs there.
 
 ## Export compliance (asked on every build)

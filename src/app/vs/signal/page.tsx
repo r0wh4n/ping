@@ -37,7 +37,7 @@ const ROWS: [string, string, string, boolean][] = [
   ["Sign-up identity", "A @handle you pick", "Your phone number", true],
   ["Phone number required", "No — never", "Yes, to register", true],
   ["Email required", "No", "No", false],
-  ["End-to-end encryption", "Texts in chats & groups — not photos or video yet", "Yes — every chat & call", false],
+  ["End-to-end encryption", "Texts in chats & groups; photos, video & voice notes in DMs", "Yes — every chat & call", false],
   ["Open source", "Not yet — only the AI-agent plugin", "Yes — AGPL/GPL", false],
   ["Runs in a browser", "Yes — nothing to install (PWA)", "No — app install required", true],
   ["Disappearing messages", "Yes — countdown starts after it's seen", "Yes — timer from send", true],
@@ -55,7 +55,7 @@ const FAQ: [string, string][] = [
   ],
   [
     "Is Ping as secure as Signal?",
-    "Signal is the gold standard: independently audited for years, every chat and call end-to-end encrypted, run by a well-funded nonprofit. Ping is newer and indie — the text of its chats and groups is end-to-end encrypted, but photos, videos and voice notes aren't yet, and it hasn't had a formal audit. If your threat model is a nation-state, use Signal. If you want everyday privacy without handing over your phone number, that's exactly what Ping is for.",
+    "Signal is the gold standard: independently audited for years, every chat and call end-to-end encrypted, run by a well-funded nonprofit. Ping is newer and indie — the text of its chats and groups is end-to-end encrypted, and so are photos, videos and voice notes in direct messages, but it hasn't had a formal audit. If your threat model is a nation-state, use Signal. If you want everyday privacy without handing over your phone number, that's exactly what Ping is for.",
   ],
   [
     "Is Ping open source?",
@@ -174,7 +174,7 @@ export default function VsSignalPage() {
           <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {[
               ["A @handle, not a number", "Sign up with a username and password. No phone, no email, no real name — nothing to scrape or leak."],
-              ["End-to-end encrypted texts", "Texts in chats and groups are encrypted on your device, so we can't read them. Photos and video aren't sealed yet."],
+              ["End-to-end encrypted texts", "Texts in chats and groups, and photos, videos and voice notes in direct messages, are encrypted on your device, so we can't read them."],
               ["Disappearing after it's seen", "Vanish timers start only once the other person actually opens the message — never before."],
               ["View-once photos & video", "Send a snap that opens once, then it's gone (or save it to the chat if you both want to keep it)."],
               ["Live, no-trace mode", "A conversation that exists only while you're both there — nothing written to any server."],

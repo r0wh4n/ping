@@ -70,6 +70,44 @@ export function decryptFrom(payload: string, theirPubB64: string, mySecret: Uint
   }
 }
 
+// ── box for files: DM photos, videos and voice notes ──
+// AES-GCM through WebCrypto: native speed and off the main thread, which a
+// 50 MB video needs. The key is the same pair secret as DM text (box.before is
+// identical from either side), run through HKDF so the two ciphers never share
+// a key. Stored file = 12-byte IV ‖ ciphertext+tag.
+// ponytail: random IVs under one key per pair, safe to ~4 billion files per pair.
+export async function mediaKey(theirPubB64: string, mySecret: Uint8Array): Promise<CryptoKey> {
+  const shared = new Uint8Array(nacl.box.before(decodeBase64(theirPubB64), mySecret));
+  const base = await crypto.subtle.importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: new TextEncoder().encode("ping dm media v1") },
+    base,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"]
+  );
+}
+
+export async function sealMedia(file: Blob, key: CryptoKey): Promise<Blob> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const box = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, await file.arrayBuffer());
+  return new Blob([iv, box], { type: file.type });
+}
+
+/** Download a sealed file and open it. Null when it can't be fetched or opened with this key. */
+export async function openMediaUrl(url: string, key: CryptoKey): Promise<Blob | null> {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const buf = await r.arrayBuffer();
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: buf.slice(0, 12) }, key, buf.slice(12));
+    // Storage serves the type it was uploaded with, which is the original's.
+    return new Blob([plain], { type: r.headers.get("content-type") ?? "" });
+  } catch {
+    return null;
+  }
+}
+
 export const toB64 = encodeBase64;
 export const fromB64 = decodeBase64;
 

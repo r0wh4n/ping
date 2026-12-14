@@ -27,7 +27,7 @@ WHAT YOU GET
 • No feed, no algorithm, no ads.
 
 GOOD TO KNOW
-• Photos, videos and voice notes are stored privately but aren't end-to-end encrypted yet.
+• Photos, videos and voice notes in direct messages are end-to-end encrypted too. Ones sent before 14 December 2026 were stored as sent.
 • There's no password reset. Ping has no way to reach you, so keep your password safe.
 • Ping is for people aged 18 and over.
 • You can delete your account in the app at any time, and your messages and files go with it.
