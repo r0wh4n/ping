@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 // The privacy page's signature: what you type, beside what our server keeps.
 // A message is typed on "your phone", the Ping mark pulses as it's sealed, and
 // the server's copy scrambles into ciphertext, then the next message. The photo
-// row stays honest: photos lose their location but aren't sealed yet. Runs only
+// row: photos lose their location, then are sealed the same way. Runs only
 // while on screen; under reduced motion it holds one finished frame.
 const LINES = ["see you at 7?", "the door code is 4412", "running late, save me a seat", "call me when you land"];
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -109,7 +109,7 @@ export default function SealDemo() {
         />
         <div className="min-w-0">
           <p className="text-sm text-text">photo.jpg</p>
-          <p className="text-xs leading-snug text-muted">Location removed before upload. Stored as sent: not sealed yet.</p>
+          <p className="text-xs leading-snug text-muted">Location removed, then sealed on your phone before upload.</p>
         </div>
       </div>
     </div>

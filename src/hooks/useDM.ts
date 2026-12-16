@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
 import { cleanText } from "@/lib/profanity";
-import { getIdentity, encryptFor, decryptFrom } from "@/lib/crypto";
+import { getIdentity, encryptFor, decryptFrom, mediaKey, sealMedia, openMediaUrl } from "@/lib/crypto";
 import { compressVideo } from "@/lib/compressVideo";
 import { stripPhotoMetadata } from "@/lib/stripPhoto";
 import { receiptsOn, type Profile } from "@/hooks/useProfile";
@@ -72,6 +72,10 @@ const typeOf = (f: File) =>
           ? "video/webm"
           : f.type;
 const SNAP_TTL = 120; // signed-URL lifetime when opening a snap (seconds)
+// A file sealed on the sender's device is stored under "<name>.e2e". Files
+// uploaded before media was sealed have no suffix and load as they are.
+const SEALED = ".e2e";
+export const isSealed = (pathOrUrl: string) => /\.e2e(\?|$)/.test(pathOrUrl);
 
 // One label for a bodyless message, whether the caller holds raw paths or a
 // built DMsg — three copies of this had already drifted apart.
@@ -99,9 +103,10 @@ const replyFromParent = (parent: DMsg | undefined): ReplyPreview | null =>
 /**
  * A 1-on-1 DM thread with a friend. History comes from the `messages` table
  * (persistent); live delivery + typing + presence + reactions ride a shared
- * Broadcast channel `dm:<sorted-pair>`. Supports photos (private `dm-media`
- * bucket, served via signed URLs), tapback reactions, replies, a shared
- * disappearing timer, and a manual "clear chat".
+ * Broadcast channel `dm:<sorted-pair>`. Supports photos, videos and voice
+ * notes (sealed on the sender's device, stored in the private `dm-media`
+ * bucket, served via signed URLs and opened by <Sealed>), tapback reactions,
+ * replies, a shared disappearing timer, and a manual "clear chat".
  */
 // Human label for a disappearing-timer duration (matches the picker options).
 const timerLabel = (s: number) =>
@@ -128,6 +133,10 @@ export function useDM(profile: Profile | null, friendUsername: string) {
   const friendId = useRef<string | null>(null);
   const peerPub = useRef<string | null>(null); // friend's public key (b64), for E2E
   const receipts = useRef(true); // mine: off means I neither send nor see "Seen"
+  // Seals and opens this thread's photos, videos and voice notes. Null when
+  // either side has no keys, and media then goes as-is, the same rule as text.
+  const [fileKey, setFileKey] = useState<CryptoKey | null>(null);
+  const fileKeyRef = useRef<CryptoKey | null>(null);
   const channel = useRef<RealtimeChannel | null>(null);
   const clearAfterRef = useRef(0);
   const typingSent = useRef(0);
@@ -148,6 +157,28 @@ export function useDM(profile: Profile | null, friendUsername: string) {
     const { data } = await supabase.storage.from("dm-media").createSignedUrl(path, SIGNED_TTL);
     return data?.signedUrl ?? null;
   }, []);
+
+  // The thread's file key, derived on first use like text reads the identity
+  // at send time, so media never goes as-is while text would be sealed.
+  const threadKey = useCallback(async (): Promise<CryptoKey | null> => {
+    if (!fileKeyRef.current) {
+      const idn = getIdentity();
+      const pub = peerPub.current;
+      fileKeyRef.current = idn && pub ? await mediaKey(pub, idn.sec).catch(() => null) : null;
+      setFileKey(fileKeyRef.current);
+    }
+    return fileKeyRef.current;
+  }, []);
+
+  // Upload one file, sealed on this device when the thread has a key. Returns
+  // the stored path, or null when the upload failed.
+  const putMedia = useCallback(async (path: string, file: Blob, contentType: string): Promise<string | null> => {
+    const key = await threadKey();
+    const stored = key ? path + SEALED : path;
+    const body = key ? await sealMedia(file, key) : file;
+    const up = await supabase.storage.from("dm-media").upload(stored, body, { contentType });
+    return up.error ? null : stored;
+  }, [threadKey]);
 
   // Turn a raw DB/broadcast row into the media-related DMsg fields. Snaps are
   // NOT signed here (view-once) unless already saved to chat; normal photos and
@@ -377,6 +408,8 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       friendId.current = fid;
       peerPub.current = fr.public_key ? String(fr.public_key) : null;
       receipts.current = await receiptsOn(me);
+      fileKeyRef.current = null; // a new friend is a new pair
+      await threadKey();
       if (cancelled) return;
       setFriendStatus(fr.status ? String(fr.status) : "");
       setFriendName(fr.display_name ? String(fr.display_name) : "");
@@ -583,7 +616,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
         channel.current = null;
       }
     };
-  }, [me, friendUsername, applyTimer, prune, pushNotice, pairFilter, signPath, markRead, decodeBody, addRow, catchUp, buildMedia]);
+  }, [me, friendUsername, applyTimer, prune, pushNotice, pairFilter, signPath, markRead, decodeBody, addRow, catchUp, buildMedia, threadKey]);
 
   // Periodically enforce the timer while the thread is open.
   useEffect(() => {
@@ -701,9 +734,8 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       if (!ext) return { ok: false, error: "Photos (PNG, JPG, WEBP, GIF) or video (MP4, MOV, WEBM)." };
 
       const [ua, ub] = [me, friendId.current].sort();
-      const path = `${ua}_${ub}/${crypto.randomUUID()}.${ext}`;
-      const up = await supabase.storage.from("dm-media").upload(path, file, { contentType: type });
-      if (up.error) return { ok: false, error: "Upload failed. Try again." };
+      const path = await putMedia(`${ua}_${ub}/${crypto.randomUUID()}.${ext}`, file, type);
+      if (!path) return { ok: false, error: "Upload failed. Try again." };
 
       const col = vext ? { video_path: path } : { image_path: path };
       const meta = replyMeta(replyToId);
@@ -743,7 +775,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       nudgeUnread();
       return { ok: true };
     },
-    [me, replyMeta, signPath, nudgeUnread]
+    [me, replyMeta, signPath, nudgeUnread, putMedia]
   );
 
   const sendVoice = useCallback(
@@ -752,9 +784,8 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       const base = mime.split(";")[0];
       const ext = base.includes("mp4") ? "m4a" : base.includes("ogg") ? "ogg" : base.includes("mpeg") ? "mp3" : "webm";
       const [ua, ub] = [me, friendId.current].sort();
-      const path = `${ua}_${ub}/${crypto.randomUUID()}.${ext}`;
-      const up = await supabase.storage.from("dm-media").upload(path, blob, { contentType: base });
-      if (up.error) return { ok: false, error: "Upload failed. Try again." };
+      const path = await putMedia(`${ua}_${ub}/${crypto.randomUUID()}.${ext}`, blob, base);
+      if (!path) return { ok: false, error: "Upload failed. Try again." };
 
       const dur = Math.max(1, Math.round(secs));
       const { data, error } = await supabase
@@ -787,7 +818,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       nudgeUnread();
       return { ok: true };
     },
-    [me, signPath, nudgeUnread]
+    [me, signPath, nudgeUnread, putMedia]
   );
 
   // Send a view-once "snap" (photo or short video). The media is stored like a
@@ -811,9 +842,8 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       }
       const ext = isVideo ? VIDEO_EXT[upload.type] ?? "mp4" : EXT[upload.type] ?? "jpg";
       const [ua, ub] = [me, friendId.current].sort();
-      const path = `${ua}_${ub}/${crypto.randomUUID()}.${ext}`;
-      const up = await supabase.storage.from("dm-media").upload(path, upload, { contentType: upload.type });
-      if (up.error) return { ok: false, error: "Upload failed. Try again." };
+      const path = await putMedia(`${ua}_${ub}/${crypto.randomUUID()}.${ext}`, upload, upload.type);
+      if (!path) return { ok: false, error: "Upload failed. Try again." };
 
       const col = isVideo ? { video_path: path } : { image_path: path };
       const { data, error } = await supabase
@@ -860,7 +890,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       nudgeUnread();
       return { ok: true };
     },
-    [me, nudgeUnread]
+    [me, nudgeUnread, putMedia]
   );
 
   // Open a received snap: sign a short-lived URL and record the view. Returns
@@ -870,8 +900,16 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       const msg = msgsRef.current.find((m) => m.id === id);
       if (!msg?.ephemeral || !msg.snapPath || msg.mine) return null;
       const { data } = await supabase.storage.from("dm-media").createSignedUrl(msg.snapPath, SNAP_TTL);
-      const url = data?.signedUrl;
+      let url = data?.signedUrl;
       if (!url) return null;
+      // A sealed snap is opened here, on tap, and shown from memory. The viewer
+      // revokes this blob: URL when it closes.
+      if (isSealed(msg.snapPath)) {
+        const key = await threadKey();
+        const blob = key ? await openMediaUrl(url, key) : null;
+        if (!blob) return null;
+        url = URL.createObjectURL(blob);
+      }
       const nextViews = (msg.views ?? 0) + 1;
       const openedAt = msg.openedAt ?? new Date().toISOString();
       await supabase.from("messages").update({ views: nextViews, opened_at: openedAt }).eq("id", id);
@@ -883,7 +921,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
       });
       return { url, kind: msg.snapKind ?? "image" };
     },
-    [me]
+    [me, threadKey]
   );
 
   // Save a snap to the chat — it stops being view-once and renders inline for
@@ -1117,6 +1155,7 @@ export function useDM(profile: Profile | null, friendUsername: string) {
     friendStatus,
     friendName,
     friendAvatar,
+    fileKey,
     clearAfter,
     pinnedId,
     scheduled,

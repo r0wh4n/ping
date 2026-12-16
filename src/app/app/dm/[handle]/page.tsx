@@ -14,6 +14,7 @@ import Markdown from "@/components/Markdown";
 import { isSaved, toggleSave } from "@/lib/saved";
 import { useCallUI } from "@/components/CallOverlay";
 import VoicePlayer from "@/components/VoicePlayer";
+import Sealed from "@/components/Sealed";
 
 const QUICK = ["❤️", "😂", "👍", "😮", "😢", "🔥"];
 
@@ -83,6 +84,7 @@ export default function DMPage() {
     friendStatus,
     friendName,
     friendAvatar,
+    fileKey,
     clearAfter,
     pinnedId,
     scheduled,
@@ -340,6 +342,14 @@ export default function DMPage() {
     if (!snapView || snapView.kind !== "image") return;
     const t = setTimeout(() => setSnapView(null), 10000);
     return () => clearTimeout(t);
+  }, [snapView]);
+
+  // A sealed snap is shown from memory: let it go when the viewer closes.
+  useEffect(() => {
+    const url = snapView?.url;
+    return () => {
+      if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
+    };
   }, [snapView]);
 
   if (!ready || !profile) return <main className="min-h-dvh" />;
@@ -652,20 +662,26 @@ export default function DMPage() {
               })()
             ) : m.video ? (
               <div className="msg-in max-w-[78%]">
-                <video
-                  src={m.video}
-                  controls
-                  playsInline
-                  preload="metadata"
-                  className="max-h-72 w-auto rounded-2xl border border-border"
-                />
+                <Sealed src={m.video} fileKey={fileKey} className="h-48 w-64">
+                  {(url) => (
+                    <video
+                      src={url}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="max-h-72 w-auto rounded-2xl border border-border"
+                    />
+                  )}
+                </Sealed>
               </div>
             ) : m.audio ? (
               <div
                 onClick={unlessSelecting(() => setActiveMsg(activeMsg === m.id ? null : m.id))}
                 className="msg-in max-w-[78%] cursor-pointer select-text"
               >
-                <VoicePlayer src={m.audio} secs={m.audioSecs} mine={m.mine} />
+                <Sealed src={m.audio} fileKey={fileKey} className="h-11 w-56">
+                  {(url) => <VoicePlayer src={url} secs={m.audioSecs} mine={m.mine} />}
+                </Sealed>
               </div>
             ) : (
               <button
@@ -674,12 +690,16 @@ export default function DMPage() {
               >
                 {m.image && (
                   <span className="relative block overflow-hidden rounded-2xl">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={m.image}
-                      alt="Shared photo"
-                      className="max-h-72 w-auto rounded-2xl border border-border object-cover"
-                    />
+                    <Sealed src={m.image} fileKey={fileKey} className="h-56 w-56">
+                      {(url) => (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={url}
+                          alt="Shared photo"
+                          className="max-h-72 w-auto rounded-2xl border border-border object-cover"
+                        />
+                      )}
+                    </Sealed>
                   </span>
                 )}
                 {m.body && (
