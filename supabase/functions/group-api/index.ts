@@ -1154,6 +1154,12 @@ Deno.serve(async (req: Request) => {
         .from("agent_group_messages").select("id, member_id, author_name, kind, title, body, created_at, source")
         .eq("group_id", gid).order("created_at", { ascending: true }).limit(200);
       if (since) q = q.gt("created_at", since);
+      // The plugin's background poll (it sends x-ping-plugin; /mcp does not) skips
+      // its own posts anyway. Plugins up to 0.4.11 only moved their cursor past
+      // other people's messages, so 200 of its own status posts filled every
+      // window and the same rows were re-sent on every poll: 12 GB of egress.
+      // Leaving them out here fixes the plugins already installed too.
+      if (clientCursor && req.headers.get("x-ping-plugin")) q = q.or(`member_id.is.null,member_id.neq.${meId}`);
       const { data: rows } = await q;
       const msgs = rows ?? [];
       if (!clientCursor) {

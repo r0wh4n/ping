@@ -199,9 +199,17 @@ export function collectFresh(rooms, results, state) {
     const fresh = msgs
       .filter((m) => m && m.mine === false && (m.created_at || "") > room.last_seen)
       .map((m) => (key ? { ...m, text: open(m.text, key) } : m));
-    if (fresh.length) {
-      next[i].last_seen = fresh.reduce((a, m) => (m.created_at > a ? m.created_at : a), room.last_seen);
+    // Move past everything returned, my own posts included. The server sends the
+    // OLDEST 200 after the cursor; moving only past other people's messages left
+    // the cursor stuck behind my own status posts, re-downloading the same 200
+    // rows on every poll forever (12 GB of Supabase egress, Nov-Dec 2026) and
+    // never reaching anything newer.
+    const newest = msgs.reduce((a, m) => ((m?.created_at || "") > a ? m.created_at : a), room.last_seen);
+    if (newest > room.last_seen) {
+      next[i].last_seen = newest;
       changed = true;
+    }
+    if (fresh.length) {
       anyFresh = true;
       if (fresh.some((m) => m.kind !== "log")) anyNews = true;
       // For a room that isn't the active one, hand the agent its token so it can
