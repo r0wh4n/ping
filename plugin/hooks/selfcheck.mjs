@@ -169,6 +169,11 @@ assert.equal(legacy[0].name, "me", "legacy shape must keep name or @mentions bre
   const first = collectFresh([{ ...room, last_seen: undefined }], [msgs], { active: "team" });
   assert.equal(first.anyFresh, false, "first sight of a room delivers nothing");
   assert.equal(first.next[0].last_seen, "2026-11-03T11:01:00Z", "but starts the cursor at the newest");
+  // A batch of only my own posts must still move the cursor, or the next poll
+  // fetches the same batch again, forever.
+  const mineOnly = collectFresh([room], [[msgs[1]]], { active: "team" });
+  assert.equal(mineOnly.anyFresh, false, "my own posts are not news");
+  assert.equal(mineOnly.next[0].last_seen, "2026-11-03T10:30:00Z", "but the cursor moves past them");
 }
 
 // --- activity summary -----------------------------------------------------
