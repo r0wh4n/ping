@@ -398,6 +398,9 @@ assert.match(VERSION, /^\d+\.\d+\.\d+$/, "VERSION must come from the manifest, n
   const shared = sealArgs("ping_share", { content: "the architecture", room_name: "Acme", title: "notes" }, key);
   assert.match(shared.content, /^ping-e2e:v1:/, "shared context is sealed — it used to go out in plain text");
   assert.equal(shared.room_name, "Acme", "the room name stays legible for the server's wrong-room check");
+  const asked = sealArgs("ping_ask", { text: "Fly when?", options: ["Friday", "Saturday"], ask_id: "id" }, key);
+  assert.ok([asked.text, ...asked.options].every((v) => v.startsWith("ping-e2e:")), "a question and every option are sealed");
+  assert.deepEqual(openDeep(asked, key), { text: "Fly when?", options: ["Friday", "Saturday"], ask_id: "id" }, "and open again");
   assert.equal(sealArgs("ping_remove_member", { name: "Siege" }, key).name, "Siege", "a member name stays legible so the server can find it");
   assert.equal(describeWork(["notes.weird"]), null, "no more 'working on it' when nothing can be said");
 

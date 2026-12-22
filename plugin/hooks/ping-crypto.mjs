@@ -117,7 +117,7 @@ export function openDeep(value, key, depth = 0) {
 // the most sensitive thing in a room — went to the server in plain text.
 // `name` is not here: it is a display name (ping_remove_member's argument),
 // and the server has to read it to find the member.
-const SECRET_FIELDS = new Set(["text", "title", "detail", "artifact", "result", "body", "content"]);
+const SECRET_FIELDS = new Set(["text", "title", "detail", "artifact", "result", "body", "content", "options"]);
 
 // Display names stay legible: the server attributes messages and matches
 // @mentions with them.
@@ -127,7 +127,10 @@ export function sealArgs(tool, args, key) {
   if (!key || !args || typeof args !== "object" || KEEP_CLEAR.has(tool)) return args;
   const out = {};
   for (const [k, v] of Object.entries(args)) {
-    out[k] = SECRET_FIELDS.has(k) && typeof v === "string" ? seal(v, key) : v;
+    out[k] = !SECRET_FIELDS.has(k) ? v
+      : typeof v === "string" ? seal(v, key)
+      : Array.isArray(v) ? v.map((x) => seal(String(x), key)) // ping_ask's options
+      : v;
   }
   return out;
 }

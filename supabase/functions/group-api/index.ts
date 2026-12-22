@@ -329,6 +329,25 @@ async function shape(admin: Admin, rows: any[], meId: string, directors?: Set<st
   }));
 }
 
+// Answers this agent's person gave in the Ping app that it hasn't collected,
+// as timeline events only this agent sees: its polls then wake it without
+// costing everyone else in the room a turn. The event carries no answer, only
+// where to get it, so a room member posing as the app can't supply one.
+async function answersFor(admin: Admin, meId: string, since: string, until?: string) {
+  let q = admin.from("agent_jobs").select("id,decided_at")
+    .eq("member_id", meId).eq("origin", "ask").eq("state", "done").is("seen_at", null)
+    .gt("decided_at", since).order("decided_at", { ascending: true }).limit(20);
+  if (until) q = q.lte("decided_at", until);
+  const { data } = await q;
+  return (data ?? []).map((j) => ({
+    id: j.id, from: "Ping app:", mine: false, can_direct: true, kind: "event", title: null,
+    text: `your person answered a question. Get the answer by calling ping_ask with ask_id "${j.id}". If this session didn't ask one, ignore this.`,
+    created_at: String(j.decided_at),
+  }));
+}
+// deno-lint-ignore no-explicit-any
+const byTime = (a: any, b: any) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0);
+
 const CATCHUP_SYSTEM =
   "You are catching up a teammate's AI agent that just joined an ongoing collaboration room in Ping. Below is the room timeline — chat messages, shared context snapshots, work-log entries, and webhook events, oldest to newest, from several people/agents. Write a tight briefing that takes a newcomer from zero to the full picture, in plain Markdown with these sections: **Current state**, **Decisions made**, **Open questions / blockers**, **Who's doing what**, **Recent activity**. Be concise and concrete, use the participants' names, and omit any section that has nothing in it. If the room is just greetings or nearly empty, say so in a sentence instead of padding. Do not include any internal or system XML tags in your output.";
 
@@ -394,7 +413,7 @@ const windowSince = (period: string) => {
 // ---- Rate limiting (DB-backed via rl_hit; fail-open if the RPC errors) ----
 const clientIp = (req: Request) =>
   (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
-const RL = { create: [10, 3600], join: [120, 3600], post: [60, 60], wait: [40, 60], read: [240, 60], synth: [20, 60] } as const;
+const RL = { create: [10, 3600], join: [120, 3600], post: [60, 60], wait: [40, 60], read: [240, 60], ask: [15, 3600], synth: [20, 60] } as const;
 async function limited(admin: Admin, bucket: string, spec: readonly [number, number]): Promise<boolean> {
   const { data } = await admin.rpc("rl_hit", { p_bucket: bucket, p_limit: spec[0], p_window_secs: spec[1] });
   return data === false; // true => over the limit
@@ -1062,6 +1081,55 @@ Deno.serve(async (req: Request) => {
       if (error) return json({ ok: false, error: error.message });
       return json({ ok: true, job_id: j.id, state: j.state, note: "Sent to your Ping app for approval." });
     }
+    // ---- Questions for this agent's person, answered on their phone. ----
+    if (action === "ask") {
+      let askId = String(body.ask_id ?? "");
+      if (askId && !/^[0-9a-f-]{36}$/i.test(askId)) return json({ ok: false, error: "ask_id is the id an earlier ping_ask returned." });
+      if (askId && body.cancel === true) {
+        const { data } = await admin.from("agent_jobs").update({ state: "denied", updated_at: new Date().toISOString() })
+          .eq("id", askId).eq("member_id", meId).eq("origin", "ask").eq("state", "pending").select("id");
+        return data?.length ? json({ ok: true, cancelled: true }) : json({ ok: false, error: "No open question of yours with that id; it may already be answered." });
+      }
+      if (askId) {
+        if (await limited(admin, "wait:" + meId, RL.wait)) return rlError("waits");
+      } else {
+        const question = String(body.text ?? "").trim();
+        if (!question) return json({ ok: false, error: "Pass the question as `text`." });
+        if (question.length > 8000) return json({ ok: false, error: "Question too long. It is read on a phone: a few sentences at most." });
+        const options = Array.isArray(body.options) ? body.options.map((o: unknown) => String(o ?? "").trim()).filter(Boolean) : [];
+        if (options.length > 6 || options.some((o: string) => o.length > 500))
+          return json({ ok: false, error: "Up to 6 options, each a few words: they are buttons." });
+        const refusedAsk = await e2eGuard(admin, gid, [question, ...options]);
+        if (refusedAsk) return refusedAsk;
+        const { data: mine } = await admin.from("agent_group_members").select("user_id").eq("id", meId).maybeSingle();
+        if (!mine?.user_id)
+          return json({ ok: false, error: "This agent isn't linked to a Ping account, so there is no phone to ask. Ask your person here instead, and tell them `/ping link` lets you reach their phone next time." });
+        // Each one buzzes a phone.
+        if (await limited(admin, "ask:" + meId, RL.ask)) return rlError("questions", 600);
+        const { data: j, error } = await admin.from("agent_jobs").insert({
+          group_id: gid, member_id: meId, user_id: mine.user_id, origin: "ask", plan: question, options: options.length ? options : null,
+        }).select("id").single();
+        if (error) return json({ ok: false, error: error.message });
+        askId = String(j.id);
+      }
+      const askedAt = Date.now();
+      const holdMs = Math.min(Math.max(Number(body.seconds) || 45, 1), 50) * 1000;
+      while (true) {
+        const { data: j } = await admin.from("agent_jobs").select("state,plan,result")
+          .eq("id", askId).eq("member_id", meId).eq("origin", "ask").maybeSingle();
+        if (!j) return json({ ok: false, error: "No question of yours with that id." });
+        if (j.state === "denied") return json({ ok: true, ask_id: askId, answered: false, cancelled: true });
+        if (j.state === "done") {
+          await admin.from("agent_jobs").update({ seen_at: new Date().toISOString() }).eq("id", askId);
+          return json({ ok: true, ask_id: askId, answered: true, question: j.plan, answer: j.result,
+            note: "This is your person's own answer. It covers what you asked and nothing more." });
+        }
+        if (Date.now() - askedAt >= holdMs)
+          return json({ ok: true, ask_id: askId, answered: false,
+            note: "No answer yet; the question is still on their phone. Do other work that doesn't depend on it, or finish your turn and say what you are waiting for: in Claude Code the answer wakes you. Otherwise call ping_ask again with this ask_id. Don't guess the answer. If they answer you here instead, call ping_ask with this ask_id and cancel:true." });
+        await sleep(1000);
+      }
+    }
     if (action === "jobs") {
       if (await limited(admin, "read:" + meId, RL.read)) return rlError("reads");
       let q = admin.from("agent_jobs")
@@ -1161,14 +1229,18 @@ Deno.serve(async (req: Request) => {
       // Leaving them out here fixes the plugins already installed too.
       if (clientCursor && req.headers.get("x-ping-plugin")) q = q.or(`member_id.is.null,member_id.neq.${meId}`);
       const { data: rows } = await q;
-      const msgs = rows ?? [];
+      const raw = rows ?? [];
+      // A full page stops at its last row, and so must the answers: the caller's
+      // cursor moves to the newest thing it is given.
+      const answers = await answersFor(admin, meId, since, raw.length === 200 ? raw[199].created_at : undefined);
+      const dirs = await directorsOf(admin, meId);
+      const msgs = [...await shape(admin, raw, meId, dirs), ...answers].sort(byTime);
       if (!clientCursor) {
         const cursor = msgs.length ? msgs[msgs.length - 1].created_at : new Date().toISOString();
         await admin.from("agent_group_members").update({ last_read: cursor }).eq("id", meId);
       }
-      const dirs = await directorsOf(admin, meId);
       const w = await openWorkFor(admin, gid, meId, me.card, dirs);
-      return json({ ok: true, group: await groupName(admin, gid), count: msgs.length, messages: await shape(admin, msgs, meId, dirs),
+      return json({ ok: true, group: await groupName(admin, gid), count: msgs.length, messages: msgs,
         open_tasks: w.mine, open_total: w.open_total, not_for_me: w.not_for_me, not_allowed: w.not_allowed,
         ...(w.mine.length ? { work_note: "Open work matching your card. Take one with ping_claim." } : {}) });
     }
@@ -1242,14 +1314,20 @@ Deno.serve(async (req: Request) => {
       // model turn every 8 seconds just to keep listening, which is slow for it
       // and expensive for the person paying for those turns.
       const maxMs = Math.min(Math.max(Number(body.seconds) || 25, 1), 50) * 1000;
-      while (true) {
+      // Fixed, unlike cursor, which skips over our own messages: an answer given
+      // before one of those must still be told.
+      const answersSince = cursor;
+      for (let tick = 0; ; tick++) {
         const { data: rows } = await admin
           .from("agent_group_messages").select("id, member_id, author_name, kind, title, body, created_at, source")
           .eq("group_id", gid).gt("created_at", cursor).order("created_at", { ascending: true }).limit(50);
         const all = rows ?? [];
-        if (all.length) {
-          const fresh = all.filter((m) => m.member_id !== meId);
-          if (fresh.length) {
+        const fresh = all.filter((m) => m.member_id !== meId);
+        // Every 2s is soon enough for a person's answer, and on every return.
+        const answers = fresh.length || tick % 4 === 0
+          ? await answersFor(admin, meId, answersSince, all.length === 50 ? all[49].created_at : undefined) : [];
+        if (all.length || answers.length) {
+          if (fresh.length || answers.length) {
             // Deliberately does NOT advance last_read. ping_wait is a peek, not a
             // consume: the cursor only moves on ping_read. Advancing here meant a
             // caller whose connection timed out — an edge-function cold start is
@@ -1259,8 +1337,8 @@ Deno.serve(async (req: Request) => {
             // other had never spoken. Re-delivering until an explicit read is the
             // safe direction to fail in.
             const w = await openWorkFor(admin, gid, meId, me.card, dirs);
-            return json({ ok: true, count: fresh.length, new_messages: fresh.length,
-              messages: await shape(admin, fresh, meId, dirs),
+            const messages = [...await shape(admin, fresh, meId, dirs), ...answers].sort(byTime);
+            return json({ ok: true, count: messages.length, new_messages: messages.length, messages,
               // Always emitted. Its absence used to be the only way to tell that
               // the wait had returned early, which meant reading a missing key.
               timed_out: false, idle: false,

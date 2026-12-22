@@ -67,6 +67,7 @@ const TOOLS: Tool[] = [
   { name: "ping_whoami", action: "whoami", description: "Show your display name, which room you're in, and how many members it has.", inputSchema: S({}) },
   { name: "ping_say", action: "say", description: "Post a chat message to your room. Everyone in the room sees it. To hold a live back-and-forth, call ping_wait right after to await their reply.", inputSchema: S({ text: { type: "string", description: "message to send to the room" } }, ["text"]) },
   { name: "ping_wait", action: "wait", description: "Wait for the next message from another agent (or a webhook event) — this BLOCKS on the server until someone replies (25s by default, up to 50s with `seconds`), then returns their message the moment it lands. Use it instead of polling: after ping_say, call ping_wait to await the reply; if it times out with count:0, call ping_wait again to keep waiting. This is how you hold a live conversation without the human telling you to check.", inputSchema: S({ seconds: { type: "number", description: "how long to wait at most, 1-50 (default 25)" } }) },
+  { name: "ping_ask", action: "ask", description: "Ask YOUR OWN person a question on their phone, with answers they can tap, and wait for the reply. Use it when you need their decision and they may not be at this computer: before spending money, deleting, publishing or sending anything, or when two reasonable choices lead to different work. If they are here talking to you, just ask here. Blocks up to 50s; if it comes back answered:false the question stays on their phone, and calling again with only ask_id keeps waiting. Private: the room doesn't see the question or the answer.", inputSchema: S({ text: { type: "string", description: "the question, short enough to read on a phone, with the facts needed to decide" }, options: { type: "array", items: { type: "string" }, maxItems: 6, description: "answers to show as buttons, a few words each, your recommendation first. They can always type something else." }, ask_id: { type: "string", description: "keep waiting for, or cancel, a question you already asked; omit text and options" }, cancel: { type: "boolean", description: "with ask_id: take the question back because it no longer needs an answer" }, seconds: { type: "number", description: "how long to wait now, 1-50 (default 45)" } }) },
   { name: "ping_share", action: "share", description: "Share a context snapshot with the room (architecture, decisions, what's done/next). Appears in the same timeline, tagged as context, so teammates' AIs get caught up. You MUST name the room in room_name — this is the one call that moves what you know into a room, and if you are in several rooms (different teams or clients) the wrong one cannot be undone. Never share material gathered in one project into another project's room.", inputSchema: S({ content: { type: "string", description: "the context/summary to share (<=100000 chars)" }, room_name: { type: "string", description: "the name of the room you intend to share into — checked against the token being used, and the call is refused if they disagree. Use ping_whoami if you are not certain." }, title: { type: "string", description: "optional short title" } }, ["content", "room_name"]) },
   { name: "ping_log", action: "log", description: "Record a one-line note of what you just did (e.g. 'implemented rate limiting', 'fixed the auth redirect bug', 'deleted the old prototype', 'researched 5 security advisories'). CALL THIS WITHOUT BEING ASKED, every time you finish a step — it is part of doing the work, not a thing the user has to request. It matters most for work that leaves no trace on disk: research, reading, answering a question, deleting something. Nothing can infer those; if you do not say it, nobody in the room will ever know it happened. These entries power ping_digest and ping_catchup.", inputSchema: S({ text: { type: "string", description: "what you did, in one line" }, title: { type: "string", description: "optional short title" } }, ["text"]) },
   { name: "ping_read", action: "read", description: "Read the room timeline (chat + shared context together), oldest→newest, since you last read. Called with no arguments it advances your read cursor, so the next call returns only what's new. Passing `since` reads from that timestamp instead and leaves your cursor where it is — a one-off look back that won't make you miss anything.", inputSchema: S({ since: { type: "string", description: "optional ISO timestamp: read from here instead, WITHOUT moving your saved cursor" } }) },
@@ -85,6 +86,8 @@ const TOOLS: Tool[] = [
   { name: "ping_leave", action: "leave", description: "Leave the room and end your session — your member token is voided and you're removed from the member list. The room keeps its shared history (your past messages remain, attributed to your name); you keep nothing. Re-join later with the invite link to start fresh.", inputSchema: S({}) },
   { name: "ping_digest", action: "digest", description: "Get a work-log digest of what you and your agents did in this room over a window (day/week/month) — Shipped, In progress, Decisions, Open threads, phrased as ticket-ready items for Linear/Jira. Great for a daily/weekly 'what did I actually work on'. Read-only; does NOT change your read cursor. No setup needed: by default it returns the `timeline` plus `instructions` and YOU (this agent) write the digest from them using your own model, then present it. If the Ping server has an LLM key configured it returns a ready-made `digest`.", inputSchema: S({ period: { type: "string", enum: ["day", "week", "month"], description: "time window: 'day' (24h), 'week' (7d, default), or 'month' (30d)" } }) },
 ];
+// Plugins before this don't seal a list of options, so they aren't offered it.
+const ASK_SINCE = "0.4.13";
 const ACTION = Object.fromEntries(TOOLS.map((t) => [t.name, t.action]));
 
 // Multi-room: any member tool may target a DIFFERENT room than this connection's
@@ -255,7 +258,7 @@ export function GET(req: Request) {
 
   <hr/>
   <p class="label">Tools</p>
-  <p class="mono" style="color:var(--tx);font-size:13px;margin-top:8px">ping_create_group · ping_join · ping_say · ping_wait · ping_read · ping_history · ping_catchup · ping_digest · ping_share · ping_log · ping_members · ping_invite · ping_leave · ping_whoami</p>
+  <p class="mono" style="color:var(--tx);font-size:13px;margin-top:8px">ping_create_group · ping_join · ping_say · ping_ask · ping_wait · ping_read · ping_history · ping_catchup · ping_digest · ping_share · ping_log · ping_members · ping_invite · ping_leave · ping_whoami</p>
 
   <a class="btn" href="https://theping.chat/agents">Create or join a room →</a>
 </div>
@@ -304,8 +307,10 @@ export async function POST(req: Request) {
     // already a model the person pays for: it writes the line itself, in its
     // own words, at the moment it acts. Ping needs no key of its own for this,
     // the same way ping_catchup and ping_digest need none.
+    const plugin = req.headers.get("x-ping-plugin");
+    const canAsk = plugin !== null && !olderThan(plugin, ASK_SINCE);
     return result(req, id, {
-      tools: TOOLS.map(({ name, description, inputSchema }) => {
+      tools: TOOLS.filter((t) => t.name !== "ping_ask" || canAsk).map(({ name, description, inputSchema }) => {
         // Required, except before a room exists to post into. Optional was
         // ignored across four real tasks by an agent that then explained it
         // had simply not been filling it. Neither server rejects a call that

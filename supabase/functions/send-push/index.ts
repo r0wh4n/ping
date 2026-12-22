@@ -385,14 +385,17 @@ Deno.serve(async (req)=>{
   // already holds in plain text.
   if (job) {
     const { data: j } = await admin.from("agent_jobs").select("id,state,origin,member_id,group_id,user_id").eq("id", job).maybeSingle();
-    if (!j) return ok(0);
+    // A question being answered: the person who'd be told is the one who answered.
+    if (!j || (j.origin === "ask" && j.state !== "pending")) return ok(0);
     const { data: m } = await admin.from("agent_group_members").select("name").eq("id", j.member_id).maybeSingle();
     const { data: g } = await admin.from("agent_groups").select("name").eq("id", j.group_id).maybeSingle();
     const who = String(m?.name ?? "Your agent");
     const where = g?.name ? ` in ${g.name}` : "";
     const what = j.origin === "command" ? "Your request" : "The plan you approved";
     const note = {
-      ...(j.state === "pending"
+      ...(j.origin === "ask"
+        ? { title: `${who} has a question`, body: `It's waiting for your answer${where}. Tap to reply.` }
+        : j.state === "pending"
         ? { title: `Approve ${who}'s plan?`, body: `${who} wants to act on an update${where}. Tap to review.` }
         : j.state === "done"
           ? { title: `${who} finished`, body: `${what}${where} is done. Tap to see the result.` }
