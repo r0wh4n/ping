@@ -143,7 +143,18 @@ export function useProfile() {
         email: emailFor(uname),
         password,
       });
-      if (error) return { ok: false, error: "Wrong handle or password." };
+      // Only a 400 means the credentials are actually wrong. Anything else —
+      // 402 (project restricted), 429 (rate limited), 5xx, or a network
+      // failure (no status) — is a service problem, so don't blame the handle.
+      if (error) {
+        const badCreds = error.status === 400;
+        return {
+          ok: false,
+          error: badCreds
+            ? "Wrong handle or password."
+            : "Can't sign in right now — the service is unavailable. Please try again in a bit.",
+        };
+      }
       if (data.user) {
         await setupKeys(data.user.id, password);
         await loadProfile(data.user.id);
