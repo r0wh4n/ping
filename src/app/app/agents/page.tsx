@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useProfile } from "@/hooks/useProfile";
 import { supabase } from "@/lib/supabase";
 import { getRoomKey, importRoomKey, isSealed, keyFromInput, openText, sealText, setRoomKey } from "@/lib/roomKeys";
+import AskCard from "@/components/AskCard";
 import Avatar from "@/components/Avatar";
 import AppTabs, { round } from "@/components/AppTabs";
 import Markdown from "@/components/Markdown";
@@ -22,10 +23,11 @@ type Job = {
   id: string;
   member_id: string;
   group_id: string;
-  origin: "update" | "command";
+  origin: "update" | "command" | "ask";
   state: "pending" | "approved" | "denied" | "running" | "done" | "failed";
   plan: string;
   update_text: string | null;
+  options: string[] | null; // an ask's suggested answers
   result: string | null;
   created_at: string;
 };
@@ -94,7 +96,7 @@ export default function AgentsPage() {
       const { data: jr } = list.length
         ? await supabase
             .from("agent_jobs")
-            .select("id,member_id,group_id,origin,state,plan,update_text,result,created_at")
+            .select("id,member_id,group_id,origin,state,plan,update_text,options,result,created_at")
             .order("created_at", { ascending: false })
             .limit(60)
         : { data: [] };
@@ -104,6 +106,7 @@ export default function AgentsPage() {
           return {
             ...j,
             plan: await openText(j.plan, k),
+            options: j.options ? await Promise.all(j.options.map((o) => openText(o, k))) : null,
             update_text: j.update_text ? await openText(j.update_text, k) : null,
             result: j.result ? await openText(j.result, k) : null,
           };
@@ -208,6 +211,22 @@ export default function AgentsPage() {
     load();
   };
 
+  const answer = async (job: Job, text: string): Promise<boolean> => {
+    const sealed = await sealText(text, getRoomKey(job.group_id));
+    if (!sealed) {
+      setNote({ ok: false, text: "This phone doesn't hold the room's key, so your answer can't be encrypted. Open the link from /ping link on this phone." });
+      return false;
+    }
+    setBusy(job.id);
+    const { data, error } = await supabase.rpc("answer_agent_ask", { p_job: job.id, p_answer: sealed });
+    setBusy(null);
+    const r = data as { ok: boolean; error?: string } | null;
+    const ok = !error && !!r?.ok;
+    setNote(ok ? { ok, text: "Answer sent." } : { ok, text: r?.error ?? error?.message ?? "Couldn't send that answer." });
+    await load();
+    return ok;
+  };
+
   const command = async (a: Agent) => {
     const text = (drafts[a.member_id] ?? "").trim();
     if (!text) return;
@@ -254,7 +273,9 @@ export default function AgentsPage() {
     );
 
   const byId = new Map((agents ?? []).map((a) => [a.member_id, a]));
-  const pending = jobs.filter((j) => j.state === "pending" && byId.has(j.member_id));
+  const waitingOnYou = jobs.filter((j) => j.state === "pending" && byId.has(j.member_id));
+  const pending = waitingOnYou.filter((j) => j.origin !== "ask");
+  const asks = waitingOnYou.filter((j) => j.origin === "ask");
 
   return (
     <main className="mx-auto min-h-dvh w-full max-w-2xl pb-safe">
@@ -276,6 +297,28 @@ export default function AgentsPage() {
           <p className={`text-sm ${note.ok ? "text-muted" : "text-[color:var(--danger)]"}`} role="status">
             {note.text}
           </p>
+        )}
+
+        {asks.length > 0 && (
+          <section className="flex flex-col gap-3">
+            <p className="label">{asks.length === 1 ? "QUESTION FOR YOU" : `QUESTIONS FOR YOU · ${asks.length}`}</p>
+            {asks.map((j) => {
+              const a = byId.get(j.member_id)!;
+              return (
+                <AskCard
+                  key={j.id}
+                  name={a.name}
+                  room={a.room}
+                  when={ago(j.created_at)}
+                  question={shown(j.plan)}
+                  options={j.options ?? []}
+                  locked={isSealed(j.plan)}
+                  busy={busy === j.id}
+                  onAnswer={(text) => answer(j, text)}
+                />
+              );
+            })}
+          </section>
         )}
 
         {AGENT_CONTROLS && pending.length > 0 && (
@@ -317,7 +360,7 @@ export default function AgentsPage() {
 
         {agents?.map((a) => {
           const s = seen(a.last_active);
-          const mine = jobs.filter((j) => j.member_id === a.member_id && j.state !== "pending").slice(0, 5);
+          const mine = jobs.filter((j) => j.member_id === a.member_id && j.state !== "pending" && j.origin !== "ask").slice(0, 5);
           const room = msgs[a.group_id] ?? [];
           const waiting = quietMembers(room, roster[a.group_id] ?? []);
           return (
