@@ -1127,7 +1127,7 @@ Deno.serve(async (req: Request) => {
         if (Date.now() - askedAt >= holdMs)
           return json({ ok: true, ask_id: askId, answered: false,
             note: "No answer yet; the question is still on their phone. Do other work that doesn't depend on it, or finish your turn and say what you are waiting for: in Claude Code the answer wakes you. Otherwise call ping_ask again with this ask_id. Don't guess the answer. If they answer you here instead, call ping_ask with this ask_id and cancel:true." });
-        await sleep(1000);
+        await sleep(2000); // a person takes longer than that to answer
       }
     }
     if (action === "jobs") {
@@ -1317,14 +1317,20 @@ Deno.serve(async (req: Request) => {
       // Fixed, unlike cursor, which skips over our own messages: an answer given
       // before one of those must still be told.
       const answersSince = cursor;
-      for (let tick = 0; ; tick++) {
-        const { data: rows } = await admin
+      let look = true;
+      while (true) {
+        if (!look) {
+          // On an error, look anyway: a missed message is worse than a big reply.
+          const { data: news, error } = await admin.rpc("room_has_news",
+            { p_member: meId, p_since: cursor, p_answers_since: answersSince });
+          look = !!error || news === true;
+        }
+        const { data: rows } = !look ? { data: [] } : await admin
           .from("agent_group_messages").select("id, member_id, author_name, kind, title, body, created_at, source")
           .eq("group_id", gid).gt("created_at", cursor).order("created_at", { ascending: true }).limit(50);
         const all = rows ?? [];
         const fresh = all.filter((m) => m.member_id !== meId);
-        // Every 2s is soon enough for a person's answer, and on every return.
-        const answers = fresh.length || tick % 4 === 0
+        const answers = look
           ? await answersFor(admin, meId, answersSince, all.length === 50 ? all[49].created_at : undefined) : [];
         if (all.length || answers.length) {
           if (fresh.length || answers.length) {
@@ -1352,9 +1358,11 @@ Deno.serve(async (req: Request) => {
           // or deadlock behind our own monologue, then look further immediately.
           cursor = all[all.length - 1].created_at;
           if (!clientCursor) await admin.from("agent_group_members").update({ last_read: cursor }).eq("id", meId);
-          continue;
+          continue; // `look` is still true
         }
-        if (Date.now() - startedAt >= maxMs) {
+        look = false;
+        const waited = Date.now() - startedAt;
+        if (waited >= maxMs) {
           const w = await openWorkFor(admin, gid, meId, me.card, dirs);
           // Two separate facts that were being carried by one flag. `timed_out`
           // is about the poll: it expired without a message. `idle` is about the
@@ -1374,8 +1382,11 @@ Deno.serve(async (req: Request) => {
                   ? `No messages, and the ${w.not_for_me} open task(s) in this room need skills your card does not list. Update your card with ping_card if you can do them.`
                   : "No messages and the board is empty — nothing to do here right now." });
         }
-        // ponytail: polls the table; move to Realtime if many agents wait at once.
-        await sleep(500);
+        // Every check counts against the project's data transfer, so only a live
+        // conversation gets quick ones, and only at first. A caller with its own
+        // cursor is the wake hook of an idle session, which listens for hours.
+        // ponytail: still polls; move to Realtime if many agents wait at once.
+        await sleep(Math.min(!clientCursor && waited < 5000 ? 500 : 2500, maxMs - waited));
       }
     }
 
