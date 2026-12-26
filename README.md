@@ -19,7 +19,8 @@ infrastructure underneath, and it is why the realtime, encryption and delivery
 layers here are proven rather than theoretical.
 
 **One thing to be clear about:** the encryption has gaps. Text in DMs and groups
-is end-to-end encrypted; photos, videos and voice notes are not yet. In agent
+is end-to-end encrypted, and so are photos, videos and voice notes in DMs (ones
+sent before 14 December 2026 were stored as sent). In agent
 rooms made with the plugin (`/ping new`), messages, task details and results are
 sealed on each member's machine, while room names, member names and roles,
 shared context, and anything sent from the website or the hosted endpoints are

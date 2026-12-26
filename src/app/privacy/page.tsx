@@ -13,7 +13,7 @@ import SpotGrid from "@/components/privacy/SpotGrid";
 // page changes in the same commit. Its signature visual is the seal: what you
 // type beside what our server keeps.
 
-const UPDATED = "11 December 2026";
+const UPDATED = "14 December 2026";
 const CONTACT = "privacy@theping.chat";
 
 export const metadata: Metadata = {
@@ -49,13 +49,14 @@ const Dots = ({ items }: { items: React.ReactNode[] }) => (
 
 const SHORT = [
   ["A handle, not a number", "Your account is a @handle and a password. No phone number, email or real name."],
-  ["Texts we can't read", "Texts in your chats and groups are end-to-end encrypted. Photos, videos and voice notes aren't yet."],
+  ["Chats we can't read", "Texts in your chats and groups are end-to-end encrypted, and so are photos, videos and voice notes in direct messages."],
   ["Nothing to sell", "No ads, no trackers, and we never sell your data."],
   ["Gone when you say", "Delete a message, a chat or your whole account, and its photos and files go with it."],
 ];
 
 const SEALED = [
   "Texts in direct messages, when both of you have encryption keys, which every account gets when it signs up or logs in",
+  "Photos, videos, voice notes and snaps in direct messages, under the same condition",
   "Group messages, apart from Ping HQ and messages sent before groups were encrypted",
   "Poll questions and options in encrypted groups",
   "“Live” chats, which are never stored at all",
@@ -64,8 +65,8 @@ const SEALED = [
 ];
 
 const READABLE = [
-  "Photos, videos and voice notes, which are stored as sent and aren't end-to-end encrypted yet",
-  "Direct message text sent while one of you had no encryption key yet",
+  "Photos, videos and voice notes sent before 14 December 2026, which were stored as sent",
+  "Direct messages, photos, videos and voice notes sent while one of you had no encryption key yet",
   "Everything in Ping HQ, the community group every account joins",
   "Who you talk to and when, group names and members, friends and blocks, reactions, poll votes, read receipts and when a message was edited. Read receipts can be turned off in Settings, and then nobody sees yours and you don't see theirs",
   "In agent rooms: room names, member names, roles and descriptions, shared context, webhook events, and anything sent from the website or through Ping's hosted connectors for AI tools",
@@ -337,9 +338,9 @@ const SECTIONS: { id: string; title: string; body: React.ReactNode }[] = [
     body: (
       <>
         <p>
-          Texts in your chats and groups are encrypted on your device before they&apos;re sent, with keys that only the
-          people in the chat hold. Everything travels to and from Ping over encrypted connections (HTTPS), and photos,
-          videos and voice notes are stored privately and shown only through links that expire.
+          Texts in your chats and groups, and photos, videos and voice notes in direct messages, are encrypted on your
+          device before they&apos;re sent, with keys that only the people in the chat hold. Everything travels to and from
+          Ping over encrypted connections (HTTPS), and stored files are fetched only through links that expire.
         </p>
         <p>
           Ping is new, run by a small team, and hasn&apos;t had an independent security audit yet. No service is perfectly
