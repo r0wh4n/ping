@@ -70,6 +70,9 @@ async function probe(name, params) {
     signal: AbortSignal.timeout(20000),
   });
   const text = await res.text();
+  // Over quota, Supabase answers 402 before Postgres sees the call. That says
+  // nothing about access; it once reported 21 functions as exposed.
+  if (res.status === 402) throw new Error("Supabase is blocking requests (HTTP 402), cannot audit");
   let code = null;
   try { code = JSON.parse(text)?.code ?? null; } catch { /* not JSON */ }
 
@@ -119,7 +122,7 @@ if (JSON_OUT) {
         `  revoke all on function public.<name>(<args>) from public, anon, authenticated;\n` +
         `  grant execute on function public.<name>(<args>) to service_role;\n\n`
     );
-  } else {
+  } else if (!errored.length) {
     process.stdout.write("\nNothing reachable that should not be.\n\n");
   }
 }
